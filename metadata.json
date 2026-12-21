@@ -1,0 +1,6 @@
+{
+  "name": "忠迅物流有限公司｜司機入職整合平台",
+  "description": "忠迅物流有限公司配送司機入職流程平台，提供拼多多商家版下載與未註冊帳號防呆提醒、UID 截圖自動辨識核對、港珠澳快運資料登記及專員後台開戶管理。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
