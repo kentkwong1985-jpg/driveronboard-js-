@@ -1,5 +1,9 @@
 export const COMPANY_NAME = '忠迅物流有限公司';
 export const COMPANY_LOGO_SRC = '/assets/aistudio/JS_Logistics_Logo_52417113.jpeg';
+export const PDD_REGISTER_ENTRY_IMG_SRC =
+  '/assets/aistudio/9783e6c75b1f604b0810e27f0cec2562_5a8d531f.jpg';
+export const PDD_REGISTER_FORM_IMG_SRC =
+  '/assets/aistudio/1af6b994c2aab5e419cbb0c4a2882e79_547db8e7.jpg';
 export const PDD_HOME_IMG_SRC = '/assets/aistudio/031fa4009b1c2816b1ece2029d31aeac_35006d53.jpg';
 export const UID_EXAMPLE_IMG_SRC = '/assets/aistudio/______UID_e80675a6.jpg';
 

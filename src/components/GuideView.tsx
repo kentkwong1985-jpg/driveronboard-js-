@@ -10,6 +10,8 @@ import {
   COMPANY_NAME,
   getSafeHttpUrl,
   PDD_HOME_IMG_SRC,
+  PDD_REGISTER_ENTRY_IMG_SRC,
+  PDD_REGISTER_FORM_IMG_SRC,
   SecondAppConfig,
   ThirdAppConfig,
   UID_EXAMPLE_IMG_SRC,
@@ -80,10 +82,10 @@ export default function GuideView({
         </div>
       </div>
 
-      {/* Section 1: App 1 + BOTH Screenshots */}
+      {/* Section 1: App 1 + Registration & UID Screenshots */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
         <p className="text-xs font-semibold text-[#0057C2]">01. 拼多多商家版</p>
-        <h2 className="mt-1.5 text-xl font-bold text-[#0F2D59]">官方下載、進入設置與複製帳戶 UID</h2>
+        <h2 className="mt-1.5 text-xl font-bold text-[#0F2D59]">官方下載、集運賬號註冊與複製帳戶 UID</h2>
 
         <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-700">
           <li>
@@ -100,18 +102,41 @@ export default function GuideView({
             </a>
           </li>
           <li>
-            <strong className="text-slate-900">2. 自行註冊新帳戶：</strong>
-            請使用從未註冊過拼多多商家版的電郵或電話號碼註冊並登入。
+            <strong className="text-slate-900">2. 點選「集運賬號註冊」並填寫資料：</strong>
+            打開 App 後<strong>請勿按「一键快速开店」或微信登入</strong>，請點擊「登录」下方的<strong>「集運賬號註冊」</strong>，選擇區號（如 <span className="font-mono font-semibold text-slate-900">00852</span>），使用從未註冊過的手機號碼填寫登錄密碼、確認密碼與簡訊驗證碼完成註冊。
           </li>
           <li>
             <strong className="text-slate-900">3. 按右上角齒輪「設置」→ 複製 UID：</strong>
-            登入後參考下方兩張圖示，先點右上角齒輪進入設置頁，再按帳戶 UID 旁的「復製」按鈕，回到登記表單貼上即可（<strong>不用上傳截圖</strong>）。
+            登入後參考下方「取得帳戶 UID 圖示」，先點右上角齒輪進入設置頁，再按帳戶 UID 旁的「復製」按鈕，回到登記表單貼上即可（<strong>不用上傳截圖</strong>）。
           </li>
         </ol>
 
-        <div className="mt-6 grid gap-5 sm:grid-cols-2">
+        <h3 className="mt-6 text-sm font-bold text-[#0F2D59]">一、集運賬號註冊步驟</h3>
+        <div className="mt-3 grid gap-5 sm:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
-            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">圖 1：進入 App 後按右上角齒輪「設置」</p>
+            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">註冊圖 1：點選「登录」下方的「集運賬號註冊」</p>
+            <img
+              src={PDD_REGISTER_ENTRY_IMG_SRC}
+              alt="拼多多商家版起始頁「集運賬號註冊」入口"
+              referrerPolicy="no-referrer"
+              className="mx-auto max-h-[380px] w-full rounded-lg border border-slate-200 bg-white object-contain"
+            />
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">註冊圖 2：輸入手機號、密碼與驗證碼後按「立即註冊」</p>
+            <img
+              src={PDD_REGISTER_FORM_IMG_SRC}
+              alt="拼多多商家版集運賬號註冊表單"
+              referrerPolicy="no-referrer"
+              className="mx-auto max-h-[380px] w-full rounded-lg border border-slate-200 bg-white object-contain"
+            />
+          </div>
+        </div>
+
+        <h3 className="mt-6 text-sm font-bold text-[#0F2D59]">二、取得帳戶 UID 步驟</h3>
+        <div className="mt-3 grid gap-5 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">UID 圖 1：進入 App 後按右上角齒輪「設置」</p>
             <img
               src={PDD_HOME_IMG_SRC}
               alt="拼多多商家版首頁右上角齒輪設置圖示"
@@ -120,7 +145,7 @@ export default function GuideView({
             />
           </div>
           <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
-            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">圖 2：點擊「帳戶UID」旁的「復製」按鈕</p>
+            <p className="mb-2.5 text-xs font-bold text-[#0F2D59]">UID 圖 2：點擊「帳戶UID」旁的「復製」按鈕</p>
             <img
               src={UID_EXAMPLE_IMG_SRC}
               alt="拼多多商家版設置頁面帳戶 UID 194655701 右側復製按鈕"

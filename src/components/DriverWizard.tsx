@@ -23,6 +23,8 @@ import {
   DriverApplication,
   getSafeHttpUrl,
   PDD_HOME_IMG_SRC,
+  PDD_REGISTER_ENTRY_IMG_SRC,
+  PDD_REGISTER_FORM_IMG_SRC,
   SecondAppConfig,
   ThirdAppConfig,
   UID_EXAMPLE_IMG_SRC,
@@ -460,6 +462,83 @@ export default function DriverWizard({
                 </div>
               </div>
 
+              <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                <h3 className="text-sm font-bold text-[#0F2D59]">
+                  註冊方式：必須點選「集運賬號註冊」並填寫資料
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  打開「拼多多商家版」後，請勿直接按「一键快速开店」或微信登入，請跟隨下方兩張圖示點選<strong>「集運賬號註冊」</strong>，再選擇區號（如 <span className="font-mono font-semibold text-slate-800">00852</span>）並輸入未曾註冊過的手機號碼、密碼與驗證碼完成註冊。
+                </p>
+
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F2D59]">圖 1：點選「集運賬號註冊」</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomedImg({
+                            src: PDD_REGISTER_ENTRY_IMG_SRC,
+                            title: '註冊步驟 1：點選「登录」下方的「集運賬號註冊」',
+                          })
+                        }
+                        className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        放大
+                      </button>
+                    </div>
+                    <img
+                      src={PDD_REGISTER_ENTRY_IMG_SRC}
+                      alt="拼多多商家版起始頁面，於登录按鈕下方點選「集運賬號註冊」"
+                      referrerPolicy="no-referrer"
+                      onClick={() =>
+                        setZoomedImg({
+                          src: PDD_REGISTER_ENTRY_IMG_SRC,
+                          title: '註冊步驟 1：點選「登录」下方的「集運賬號註冊」',
+                        })
+                      }
+                      className="mx-auto h-72 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                    />
+                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                      進入 App 畫面後，點擊<strong>「登录」按鈕下方的藍色文字「集運賬號註冊」</strong>。
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F2D59]">圖 2：填寫資料並完成註冊</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomedImg({
+                            src: PDD_REGISTER_FORM_IMG_SRC,
+                            title: '註冊步驟 2：填寫手機號、密碼與驗證碼後按「立即註冊」',
+                          })
+                        }
+                        className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        放大
+                      </button>
+                    </div>
+                    <img
+                      src={PDD_REGISTER_FORM_IMG_SRC}
+                      alt="拼多多商家版集運賬號註冊表單：選擇00852區號、輸入手機號、登錄密碼、確認密碼與驗證碼"
+                      referrerPolicy="no-referrer"
+                      onClick={() =>
+                        setZoomedImg({
+                          src: PDD_REGISTER_FORM_IMG_SRC,
+                          title: '註冊步驟 2：填寫手機號、密碼與驗證碼後按「立即註冊」',
+                        })
+                      }
+                      className="mx-auto h-72 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                    />
+                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                      選擇區號（例如 <span className="font-mono font-semibold text-slate-800">00852</span>），填寫<strong>手機號、登錄密碼、確認密碼</strong>，按「獲取驗證碼」輸入後勾選協議並點擊<strong>「立即註冊」</strong>。
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <label
                 htmlFor="confirm-fresh-account"
                 className={`mt-6 flex min-h-[56px] cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${
@@ -479,7 +558,7 @@ export default function DriverWizard({
                   className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 accent-[#0057C2]"
                 />
                 <span className="text-sm font-medium leading-relaxed text-slate-900">
-                  我已下載官方版「拼多多商家版」，並確認用來註冊的<strong>電郵／手機號碼以往未曾註冊過</strong>（若已註冊已更換另一個新號碼）。
+                  我已下載官方版「拼多多商家版」並透過<strong>「集運賬號註冊」</strong>填寫資料，確認使用的<strong>電郵／手機號碼以往未曾註冊過</strong>（若已註冊已更換另一個新號碼）。
                 </span>
               </label>
 
