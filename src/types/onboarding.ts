@@ -60,13 +60,16 @@ export interface DriverApplication {
   specialistNote: string;
 }
 
-export interface ThirdAppConfig {
+export interface ManagedAppConfig {
   enabled: boolean;
   name: string;
   downloadHint: string;
   downloadUrl: string;
   reminder: string;
 }
+
+export type SecondAppConfig = ManagedAppConfig;
+export type ThirdAppConfig = ManagedAppConfig;
 
 export type AppView = 'onboard' | 'status' | 'guide' | 'admin';
 

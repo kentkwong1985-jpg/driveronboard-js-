@@ -1,9 +1,10 @@
 import {
   ClipboardCopy,
+  Database,
   Download,
   KeyRound,
   LogOut,
-  RotateCcw,
+  RefreshCw,
   Search,
   Settings2,
   Trash2,
@@ -19,6 +20,7 @@ import {
   ApplicationStatus,
   COMPANY_NAME,
   DriverApplication,
+  SecondAppConfig,
   STATUS_LABELS,
   STATUS_ORDER,
   ThirdAppConfig,
@@ -28,30 +30,26 @@ import {
 import AdminAuthGate from './AdminAuthGate';
 
 interface AdminConsoleProps {
-  applications: DriverApplication[];
+  secondAppConfig: SecondAppConfig;
   thirdAppConfig: ThirdAppConfig;
   adminToken: string | null;
   onSetAdminToken: (token: string | null) => void;
-  onUpdateApplication: (updated: DriverApplication) => void;
-  onDeleteApplication: (id: string) => void;
-  onResetDemoData: () => void;
-  onSaveThirdAppConfig: (config: ThirdAppConfig) => void;
+  onSecondAppConfigUpdated: (config: SecondAppConfig) => void;
+  onThirdAppConfigUpdated: (config: ThirdAppConfig) => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-type AdminTab = 'applications' | 'third_app' | 'security';
+type AdminTab = 'applications' | 'app_configs' | 'security';
 type StatusFilter = 'all' | ApplicationStatus;
 type VehicleFilter = 'all' | VehicleType;
 
 export default function AdminConsole({
-  applications,
+  secondAppConfig,
   thirdAppConfig,
   adminToken,
   onSetAdminToken,
-  onUpdateApplication,
-  onDeleteApplication,
-  onResetDemoData,
-  onSaveThirdAppConfig,
+  onSecondAppConfigUpdated,
+  onThirdAppConfigUpdated,
   onNotify,
 }: AdminConsoleProps) {
   const [authStatus, setAuthStatus] = useState<{
@@ -60,15 +58,19 @@ export default function AdminConsole({
     source: 'env' | 'claimed' | 'none';
   }>({ loading: true, configured: true, source: 'none' });
 
+  const [applications, setApplications] = useState<DriverApplication[]>([]);
+  const [loadingApps, setLoadingApps] = useState(false);
+  const [savingCase, setSavingCase] = useState(false);
+  const [savingApp2, setSavingApp2] = useState(false);
+  const [savingApp3, setSavingApp3] = useState(false);
+
   const [adminTab, setAdminTab] = useState<AdminTab>('applications');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [vehicleFilter, setVehicleFilter] = useState<VehicleFilter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(applications[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
 
-  // Selected case draft
   const selectedApp = useMemo(
     () => applications.find((a) => a.id === selectedId) ?? null,
     [applications, selectedId]
@@ -81,10 +83,9 @@ export default function AdminConsole({
   const [draftThirdPassword, setDraftThirdPassword] = useState('');
   const [draftNote, setDraftNote] = useState('');
 
-  // App 3 config draft
+  const [app2Draft, setApp2Draft] = useState<SecondAppConfig>(secondAppConfig);
   const [app3Draft, setApp3Draft] = useState<ThirdAppConfig>(thirdAppConfig);
 
-  // Change password state (only for claimed non-env passwords)
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
@@ -113,9 +114,57 @@ export default function AdminConsole({
     }
   }, [adminToken, onSetAdminToken]);
 
+  const loadServerApplications = useCallback(
+    async (token: string) => {
+      setLoadingApps(true);
+      try {
+        const res = await fetch('/api/admin/applications', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const payload = (await res.json()) as {
+          applications?: DriverApplication[];
+          error?: string;
+        };
+        if (res.status === 401) {
+          onSetAdminToken(null);
+          onNotify('登入已過期，請重新輸入專員密碼。', 'info');
+          return;
+        }
+        if (!res.ok) {
+          onNotify(payload.error || '讀取案件列表失敗。', 'error');
+          return;
+        }
+        const list = payload.applications ?? [];
+        setApplications(list);
+        setSelectedId((prev) => {
+          if (prev && list.some((a) => a.id === prev)) return prev;
+          return list[0]?.id ?? null;
+        });
+      } catch {
+        onNotify('無法連線至伺服器讀取案件。', 'error');
+      } finally {
+        setLoadingApps(false);
+      }
+    },
+    [onNotify, onSetAdminToken]
+  );
+
   useEffect(() => {
-    fetchAuthStatus();
+    void fetchAuthStatus();
   }, [fetchAuthStatus]);
+
+  useEffect(() => {
+    if (adminToken) {
+      void loadServerApplications(adminToken);
+    } else {
+      setApplications([]);
+      setSelectedId(null);
+    }
+  }, [adminToken, loadServerApplications]);
+
+  useEffect(() => {
+    setApp2Draft(secondAppConfig);
+  }, [secondAppConfig]);
 
   useEffect(() => {
     setApp3Draft(thirdAppConfig);
@@ -161,7 +210,7 @@ export default function AdminConsole({
         headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined,
       });
     } catch {
-      // ignore network error on logout
+      // ignore logout network error
     }
     onSetAdminToken(null);
     onNotify('已登出專員後台。', 'info');
@@ -200,20 +249,184 @@ export default function AdminConsole({
     }
   };
 
-  const handleSaveCase = () => {
-    if (!selectedApp) return;
-    const updated: DriverApplication = {
-      ...selectedApp,
-      status: draftStatus,
-      hkzmAccount: draftHkzmAccount.trim(),
-      hkzmTempPassword: draftHkzmPassword.trim(),
-      thirdAppAccount: draftThirdAccount.trim(),
-      thirdAppTempPassword: draftThirdPassword.trim(),
-      specialistNote: draftNote.trim(),
-      updatedAt: new Date().toISOString(),
-    };
-    onUpdateApplication(updated);
-    onNotify(`已儲存案件 ${selectedApp.id} 的更新。`, 'success');
+  const handleSaveCase = async () => {
+    if (!selectedApp || !adminToken) return;
+    setSavingCase(true);
+    try {
+      const res = await fetch(`/api/admin/applications/${encodeURIComponent(selectedApp.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          status: draftStatus,
+          hkzmAccount: draftHkzmAccount.trim(),
+          hkzmTempPassword: draftHkzmPassword.trim(),
+          thirdAppAccount: draftThirdAccount.trim(),
+          thirdAppTempPassword: draftThirdPassword.trim(),
+          specialistNote: draftNote.trim(),
+        }),
+      });
+      const payload = (await res.json()) as {
+        application?: DriverApplication;
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.application) {
+        onNotify(payload.error || '儲存案件失敗。', 'error');
+        return;
+      }
+      const saved = payload.application;
+      setApplications((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+      onNotify(`已儲存案件 ${saved.id} 並同步至伺服器。`, 'success');
+    } catch {
+      onNotify('無法連線至伺服器，請稍後再試。', 'error');
+    } finally {
+      setSavingCase(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!adminToken) return;
+    try {
+      const res = await fetch(`/api/admin/applications/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        return;
+      }
+      if (!res.ok) {
+        const payload = (await res.json()) as { error?: string };
+        onNotify(payload.error || '刪除失敗。', 'error');
+        return;
+      }
+      setApplications((prev) => {
+        const remaining = prev.filter((a) => a.id !== id);
+        if (selectedId === id) {
+          setSelectedId(remaining[0]?.id ?? null);
+        }
+        return remaining;
+      });
+      setConfirmDeleteId(null);
+      onNotify(`已刪除案件 ${id}。`, 'info');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    }
+  };
+
+  const handleSeedDemo = async () => {
+    if (!adminToken) return;
+    try {
+      const res = await fetch('/api/admin/applications/seed-demo', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const payload = (await res.json()) as {
+        applications?: DriverApplication[];
+        error?: string;
+      };
+      if (!res.ok) {
+        onNotify(payload.error || '載入示範資料失敗。', 'error');
+        return;
+      }
+      const list = payload.applications ?? [];
+      setApplications(list);
+      if (!selectedId && list[0]) setSelectedId(list[0].id);
+      onNotify('已載入示範司機案件。', 'success');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    }
+  };
+
+  const handleSaveApp2 = async () => {
+    if (!adminToken) return;
+    setSavingApp2(true);
+    try {
+      const res = await fetch('/api/admin/config/second-app', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          enabled: app2Draft.enabled,
+          name: app2Draft.name.trim() || '港珠澳快運 App',
+          downloadHint: app2Draft.downloadHint.trim(),
+          downloadUrl: app2Draft.downloadUrl.trim(),
+          reminder:
+            app2Draft.reminder.trim() ||
+            '我已下載並安裝「港珠澳快運 App」，等待專員開通後提供帳號',
+        }),
+      });
+      const payload = (await res.json()) as {
+        secondAppConfig?: SecondAppConfig;
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.secondAppConfig) {
+        onNotify(payload.error || '儲存設定失敗。', 'error');
+        return;
+      }
+      onSecondAppConfigUpdated(payload.secondAppConfig);
+      onNotify('已更新第 2 個 App（港珠澳快運）設定，所有裝置將即時同步。', 'success');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    } finally {
+      setSavingApp2(false);
+    }
+  };
+
+  const handleSaveApp3 = async () => {
+    if (!adminToken) return;
+    setSavingApp3(true);
+    try {
+      const res = await fetch('/api/admin/config/third-app', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          enabled: app3Draft.enabled,
+          name: app3Draft.name.trim() || '第 3 個指定 App',
+          downloadHint: app3Draft.downloadHint.trim(),
+          downloadUrl: app3Draft.downloadUrl.trim(),
+          reminder:
+            app3Draft.reminder.trim() ||
+            '我已下載並安裝此 App，了解需由忠迅物流有限公司開通帳戶後提供登入資料。',
+        }),
+      });
+      const payload = (await res.json()) as {
+        thirdAppConfig?: ThirdAppConfig;
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.thirdAppConfig) {
+        onNotify(payload.error || '儲存設定失敗。', 'error');
+        return;
+      }
+      onThirdAppConfigUpdated(payload.thirdAppConfig);
+      onNotify('已更新第 3 個 App 設定，所有裝置將即時同步。', 'success');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    } finally {
+      setSavingApp3(false);
+    }
   };
 
   const handleCopyUid = async (uid: string) => {
@@ -230,33 +443,13 @@ export default function AdminConsole({
       thirdAppAccount: draftThirdAccount.trim(),
       thirdAppTempPassword: draftThirdPassword.trim(),
     };
-    const ok = await copyToClipboard(buildAccountReadyMessage(previewApp, thirdAppConfig));
+    const ok = await copyToClipboard(
+      buildAccountReadyMessage(previewApp, secondAppConfig, thirdAppConfig)
+    );
     onNotify(
-      ok ? '已複製開通通知（含雙 App 下載網址與帳號），可直接貼到 WhatsApp。' : '複製失敗',
+      ok ? '已複製開通通知（含 App 下載網址與帳號），可直接貼到 WhatsApp。' : '複製失敗',
       ok ? 'success' : 'error'
     );
-  };
-
-  const handleDelete = (id: string) => {
-    onDeleteApplication(id);
-    if (selectedId === id) {
-      const remaining = applications.filter((a) => a.id !== id);
-      setSelectedId(remaining[0]?.id ?? null);
-    }
-    setConfirmDeleteId(null);
-    onNotify(`已刪除案件 ${id}。`, 'info');
-  };
-
-  const handleSaveApp3 = () => {
-    const cleaned: ThirdAppConfig = {
-      enabled: app3Draft.enabled,
-      name: app3Draft.name.trim() || '第 3 個指定 App',
-      downloadHint: app3Draft.downloadHint.trim(),
-      downloadUrl: app3Draft.downloadUrl.trim(),
-      reminder: app3Draft.reminder.trim() || '我已下載並安裝此 App，了解需由忠迅物流有限公司開通帳戶後提供登入資料。',
-    };
-    onSaveThirdAppConfig(cleaned);
-    onNotify('已更新第 3 個 App 設定，司機端表單與教學指引已同步。', 'success');
   };
 
   if (authStatus.loading) {
@@ -291,7 +484,7 @@ export default function AdminConsole({
             <span aria-hidden="true">·</span>
             <span>招攬司機專員後台</span>
             <span aria-hidden="true">·</span>
-            <span>本機暫存示範模式</span>
+            <span>已連接伺服器跨裝置同步</span>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl">
             入職審核與雙 App 開戶管理
@@ -313,15 +506,15 @@ export default function AdminConsole({
             </button>
             <button
               type="button"
-              onClick={() => setAdminTab('third_app')}
+              onClick={() => setAdminTab('app_configs')}
               className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                adminTab === 'third_app'
+                adminTab === 'app_configs'
                   ? 'bg-white text-[#0F2D59] shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Settings2 className="h-3.5 w-3.5" />
-              第 3 個 App
+              App 設定
             </button>
             <button
               type="button"
@@ -341,6 +534,16 @@ export default function AdminConsole({
             <>
               <button
                 type="button"
+                disabled={loadingApps}
+                onClick={() => void loadServerApplications(adminToken)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingApps ? 'animate-spin' : ''}`} />
+                重新整理
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   exportApplicationsCsv(filteredApps);
                   onNotify(`已匯出 ${filteredApps.length} 筆案件 CSV 報表。`, 'success');
@@ -351,38 +554,6 @@ export default function AdminConsole({
                 <Download className="h-3.5 w-3.5" />
                 匯出 CSV
               </button>
-
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  重設示範
-                </button>
-              ) : (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetDemoData();
-                      setConfirmReset(false);
-                      onNotify('已還原預設 5 筆示範司機案件。', 'info');
-                    }}
-                    className="inline-flex h-10 items-center rounded-lg bg-[#EA580C] px-3 text-xs font-semibold text-white hover:bg-[#C2410C] whitespace-nowrap cursor-pointer"
-                  >
-                    確認重設
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="inline-flex h-10 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-                  >
-                    取消
-                  </button>
-                </div>
-              )}
             </>
           )}
 
@@ -397,13 +568,14 @@ export default function AdminConsole({
         </div>
       </div>
 
-      {/* Tab: Security / Password */}
+      {/* Tab: Security */}
       {adminTab === 'security' && (
         <div className="max-w-lg rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
           <h2 className="text-lg font-bold text-[#0F2D59]">專員後台密碼管理</h2>
           {authStatus.source === 'env' ? (
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              目前密碼由 <strong>Settings &gt; Secrets</strong> 的 <span className="font-mono">ADMIN_PASSWORD</span> 環境變數管理。如需修改，請於該面板更新後重新部署或重啟服務。
+              目前密碼由 <span className="font-mono">.env</span> / <strong>Settings &gt; Secrets</strong> 的{' '}
+              <span className="font-mono">ADMIN_PASSWORD</span> 環境變數管理。如需修改，請更新後重啟服務。
             </p>
           ) : (
             <form onSubmit={handleChangePassword} className="mt-5 space-y-4">
@@ -438,96 +610,183 @@ export default function AdminConsole({
               >
                 {changingPassword ? '更新中…' : '更新專員密碼'}
               </button>
-              <p className="text-xs text-slate-500">
-                提醒：正式對外分享前，建議於 Settings &gt; Secrets 設定固定環境變數 ADMIN_PASSWORD。
-              </p>
             </form>
           )}
         </div>
       )}
 
-      {/* Tab: App 3 Config */}
-      {adminTab === 'third_app' && (
-        <div className="max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <h2 className="text-lg font-bold text-[#0F2D59]">第 3 個指定安裝 App 設定</h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            您可在此修改第 3 個 App 的名稱、下載網址與說明，儲存後即時同步至司機入職表單、進度查詢與教學指引頁。
-          </p>
+      {/* Tab: App 2 & App 3 Config */}
+      {adminTab === 'app_configs' && (
+        <div className="space-y-6">
+          <div className="max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+            <p className="text-xs font-semibold text-[#0057C2]">第 2 個指定 App</p>
+            <h2 className="mt-1 text-lg font-bold text-[#0F2D59]">港珠澳快運 APK 下載與顯示設定</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+              您可在此修改第 2 個 App（港珠澳快運）的名稱、下載網址、說明與勾選文字，儲存後會直接更新伺服器並同步至所有司機手機與電腦。
+            </p>
 
-          <div className="mt-6 space-y-5">
-            <label className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3">
+            <div className="mt-6 space-y-5">
+              <label className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">啟用第 2 個 App 安裝步驟</p>
+                  <p className="text-xs text-slate-500">開啟後司機須確認下載安裝，後台並提供專屬帳號回填欄</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={app2Draft.enabled}
+                  onChange={(e) => setApp2Draft((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  className="h-5 w-5 accent-[#0057C2]"
+                />
+              </label>
+
               <div>
-                <p className="text-sm font-semibold text-slate-900">啟用第 3 個 App 安裝步驟</p>
-                <p className="text-xs text-slate-500">開啟後司機須確認下載安裝，後台並提供專屬帳號回填欄</p>
+                <label htmlFor="app2-name" className="block text-sm font-semibold text-slate-900">
+                  App 名稱
+                </label>
+                <input
+                  id="app2-name"
+                  type="text"
+                  value={app2Draft.name}
+                  onChange={(e) => setApp2Draft((prev) => ({ ...prev, name: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={app3Draft.enabled}
-                onChange={(e) => setApp3Draft((prev) => ({ ...prev, enabled: e.target.checked }))}
-                className="h-5 w-5 accent-[#0057C2]"
-              />
-            </label>
 
-            <div>
-              <label htmlFor="app3-name" className="block text-sm font-semibold text-slate-900">
-                App 名稱
-              </label>
-              <input
-                id="app3-name"
-                type="text"
-                value={app3Draft.name}
-                onChange={(e) => setApp3Draft((prev) => ({ ...prev, name: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
-              />
+              <div>
+                <label htmlFor="app2-hint" className="block text-sm font-semibold text-slate-900">
+                  下載與操作說明
+                </label>
+                <textarea
+                  id="app2-hint"
+                  rows={3}
+                  value={app2Draft.downloadHint}
+                  onChange={(e) => setApp2Draft((prev) => ({ ...prev, downloadHint: e.target.value }))}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="app2-url" className="block text-sm font-semibold text-slate-900">
+                  官方下載連結（APK URL）
+                </label>
+                <input
+                  id="app2-url"
+                  type="url"
+                  value={app2Draft.downloadUrl}
+                  onChange={(e) => setApp2Draft((prev) => ({ ...prev, downloadUrl: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="app2-reminder" className="block text-sm font-semibold text-slate-900">
+                  司機勾選確認文字
+                </label>
+                <input
+                  id="app2-reminder"
+                  type="text"
+                  value={app2Draft.reminder}
+                  onChange={(e) => setApp2Draft((prev) => ({ ...prev, reminder: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  disabled={savingApp2}
+                  onClick={() => void handleSaveApp2()}
+                  className="inline-flex h-11 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingApp2 ? '儲存中…' : '儲存第 2 個 App 設定'}
+                </button>
+              </div>
             </div>
+          </div>
 
-            <div>
-              <label htmlFor="app3-hint" className="block text-sm font-semibold text-slate-900">
-                下載與操作說明
+          <div className="max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+            <p className="text-xs font-semibold text-[#0057C2]">第 3 個指定 App</p>
+            <h2 className="mt-1 text-lg font-bold text-[#0F2D59]">第 3 個指定安裝 App 設定</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+              您可在此修改第 3 個 App 的名稱、下載網址、說明與勾選文字，儲存後會直接更新伺服器並同步至所有司機手機與電腦。
+            </p>
+
+            <div className="mt-6 space-y-5">
+              <label className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">啟用第 3 個 App 安裝步驟</p>
+                  <p className="text-xs text-slate-500">開啟後司機須確認下載安裝，後台並提供專屬帳號回填欄</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={app3Draft.enabled}
+                  onChange={(e) => setApp3Draft((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  className="h-5 w-5 accent-[#0057C2]"
+                />
               </label>
-              <textarea
-                id="app3-hint"
-                rows={3}
-                value={app3Draft.downloadHint}
-                onChange={(e) => setApp3Draft((prev) => ({ ...prev, downloadHint: e.target.value }))}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0057C2]"
-              />
-            </div>
 
-            <div>
-              <label htmlFor="app3-url" className="block text-sm font-semibold text-slate-900">
-                官方下載連結
-              </label>
-              <input
-                id="app3-url"
-                type="url"
-                value={app3Draft.downloadUrl}
-                onChange={(e) => setApp3Draft((prev) => ({ ...prev, downloadUrl: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#0057C2]"
-              />
-            </div>
+              <div>
+                <label htmlFor="app3-name" className="block text-sm font-semibold text-slate-900">
+                  App 名稱
+                </label>
+                <input
+                  id="app3-name"
+                  type="text"
+                  value={app3Draft.name}
+                  onChange={(e) => setApp3Draft((prev) => ({ ...prev, name: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="app3-reminder" className="block text-sm font-semibold text-slate-900">
-                司機勾選確認文字
-              </label>
-              <input
-                id="app3-reminder"
-                type="text"
-                value={app3Draft.reminder}
-                onChange={(e) => setApp3Draft((prev) => ({ ...prev, reminder: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
-              />
-            </div>
+              <div>
+                <label htmlFor="app3-hint" className="block text-sm font-semibold text-slate-900">
+                  下載與操作說明
+                </label>
+                <textarea
+                  id="app3-hint"
+                  rows={3}
+                  value={app3Draft.downloadHint}
+                  onChange={(e) => setApp3Draft((prev) => ({ ...prev, downloadHint: e.target.value }))}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
 
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={handleSaveApp3}
-                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
-              >
-                儲存設定並同步
-              </button>
+              <div>
+                <label htmlFor="app3-url" className="block text-sm font-semibold text-slate-900">
+                  官方下載連結（APK URL）
+                </label>
+                <input
+                  id="app3-url"
+                  type="url"
+                  value={app3Draft.downloadUrl}
+                  onChange={(e) => setApp3Draft((prev) => ({ ...prev, downloadUrl: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="app3-reminder" className="block text-sm font-semibold text-slate-900">
+                  司機勾選確認文字
+                </label>
+                <input
+                  id="app3-reminder"
+                  type="text"
+                  value={app3Draft.reminder}
+                  onChange={(e) => setApp3Draft((prev) => ({ ...prev, reminder: e.target.value }))}
+                  className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0057C2]"
+                />
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  disabled={savingApp3}
+                  onClick={() => void handleSaveApp3()}
+                  className="inline-flex h-11 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingApp3 ? '儲存中…' : '儲存第 3 個 App 設定'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -626,7 +885,24 @@ export default function AdminConsole({
 
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-              {filteredApps.length === 0 ? (
+              {loadingApps ? (
+                <div className="p-12 text-center text-sm text-slate-500">正在同步最新司機案件…</div>
+              ) : applications.length === 0 ? (
+                <div className="p-12 text-center">
+                  <Database className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-3 text-base font-semibold text-slate-900">目前尚無司機入職案件</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    當司機透過手機或電腦送出入職登記後，案件會即時顯示在此列表。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleSeedDemo()}
+                    className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    載入 2 筆示範案件（供測試）
+                  </button>
+                </div>
+              ) : filteredApps.length === 0 ? (
                 <div className="p-12 text-center">
                   <p className="text-base font-semibold text-slate-900">沒有符合條件的案件</p>
                   <button
@@ -706,7 +982,6 @@ export default function AdminConsole({
               )}
             </div>
 
-            {/* Detail & Dual App Provisioning Panel */}
             <aside className="rounded-2xl border border-slate-200 bg-white p-5 lg:sticky lg:top-24">
               {!selectedApp ? (
                 <div className="py-10 text-center text-sm text-slate-500">
@@ -728,7 +1003,6 @@ export default function AdminConsole({
                     </p>
                   </div>
 
-                  {/* UID Copy Card */}
                   <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -748,7 +1022,6 @@ export default function AdminConsole({
                     </div>
                   </div>
 
-                  {/* Status + Provisioning */}
                   <div className="space-y-3 border-t border-slate-100 pt-3.5">
                     <div>
                       <label htmlFor="case-status" className="block text-xs font-semibold text-slate-700">
@@ -768,25 +1041,27 @@ export default function AdminConsole({
                       </select>
                     </div>
 
-                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
-                      <p className="text-xs font-bold text-[#0F2D59]">港珠澳快運 App 帳戶</p>
-                      <input
-                        type="text"
-                        aria-label="港珠澳快運登入帳號"
-                        value={draftHkzmAccount}
-                        onChange={(e) => setDraftHkzmAccount(e.target.value)}
-                        placeholder="登入帳號（例如：ZX_VG8821）"
-                        className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2]"
-                      />
-                      <input
-                        type="text"
-                        aria-label="港珠澳快運初始密碼"
-                        value={draftHkzmPassword}
-                        onChange={(e) => setDraftHkzmPassword(e.target.value)}
-                        placeholder="初始密碼／登入指示"
-                        className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
-                      />
-                    </div>
+                    {secondAppConfig.enabled && (
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
+                        <p className="text-xs font-bold text-[#0F2D59]">{secondAppConfig.name} 帳戶</p>
+                        <input
+                          type="text"
+                          aria-label={`${secondAppConfig.name}登入帳號`}
+                          value={draftHkzmAccount}
+                          onChange={(e) => setDraftHkzmAccount(e.target.value)}
+                          placeholder="登入帳號（例如：ZX_KK2345）"
+                          className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2]"
+                        />
+                        <input
+                          type="text"
+                          aria-label={`${secondAppConfig.name}初始密碼`}
+                          value={draftHkzmPassword}
+                          onChange={(e) => setDraftHkzmPassword(e.target.value)}
+                          placeholder="初始密碼／登入指示"
+                          className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
+                        />
+                      </div>
+                    )}
 
                     {thirdAppConfig.enabled && (
                       <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
@@ -796,7 +1071,7 @@ export default function AdminConsole({
                           aria-label={`${thirdAppConfig.name}登入帳號`}
                           value={draftThirdAccount}
                           onChange={(e) => setDraftThirdAccount(e.target.value)}
-                          placeholder="登入帳號（例如：gj_vg8821）"
+                          placeholder="登入帳號（例如：gj_kk2345）"
                           className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2]"
                         />
                         <input
@@ -828,10 +1103,11 @@ export default function AdminConsole({
                   <div className="space-y-2 pt-1">
                     <button
                       type="button"
-                      onClick={handleSaveCase}
-                      className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-[#0057C2] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
+                      disabled={savingCase}
+                      onClick={() => void handleSaveCase()}
+                      className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-[#0057C2] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                     >
-                      儲存案件更新
+                      {savingCase ? '儲存中…' : '儲存案件更新'}
                     </button>
 
                     <button
@@ -858,7 +1134,7 @@ export default function AdminConsole({
                           <span className="text-[#9A3412]">確定刪除？</span>
                           <button
                             type="button"
-                            onClick={() => handleDelete(selectedApp.id)}
+                            onClick={() => void handleDelete(selectedApp.id)}
                             className="font-semibold text-[#C2410C] hover:underline cursor-pointer"
                           >
                             確認刪除

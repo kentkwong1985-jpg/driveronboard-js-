@@ -5,25 +5,21 @@ import GuideView from './components/GuideView';
 import StatusTracker from './components/StatusTracker';
 import Toast, { ToastMessage } from './components/Toast';
 import TopBar from './components/TopBar';
-import {
-  createSeedApplications,
-  loadApplications,
-  loadThirdAppConfig,
-  saveApplications,
-  saveThirdAppConfig,
-} from './lib/storage';
+import { DEFAULT_SECOND_APP_CONFIG, DEFAULT_THIRD_APP_CONFIG } from './lib/storage';
 import {
   AppView,
   COMPANY_LOGO_SRC,
   COMPANY_NAME,
   DriverApplication,
+  SecondAppConfig,
   ThirdAppConfig,
+  VehicleType,
 } from './types/onboarding';
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('onboard');
-  const [applications, setApplications] = useState<DriverApplication[]>(() => loadApplications());
-  const [thirdAppConfig, setThirdAppConfig] = useState<ThirdAppConfig>(() => loadThirdAppConfig());
+  const [secondAppConfig, setSecondAppConfig] = useState<SecondAppConfig>(DEFAULT_SECOND_APP_CONFIG);
+  const [thirdAppConfig, setThirdAppConfig] = useState<ThirdAppConfig>(DEFAULT_THIRD_APP_CONFIG);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [statusQuery, setStatusQuery] = useState('');
   const [wizardKey, setWizardKey] = useState(0);
@@ -46,51 +42,58 @@ export default function App() {
     };
   }, []);
 
-  const persistApplications = useCallback(
-    (next: DriverApplication[]): boolean => {
-      const result = saveApplications(next);
-      if (!result.ok) {
-        notify(result.error || '儲存失敗，請檢查瀏覽器暫存空間。', 'error');
-        return false;
+  // Load latest App 2 & App 3 config from server so every device stays in sync
+  useEffect(() => {
+    let active = true;
+    fetch('/api/config/apps')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { secondAppConfig?: SecondAppConfig; thirdAppConfig?: ThirdAppConfig } | null) => {
+        if (!active || !data) return;
+        if (data.secondAppConfig) setSecondAppConfig(data.secondAppConfig);
+        if (data.thirdAppConfig) setThirdAppConfig(data.thirdAppConfig);
+      })
+      .catch(() => {
+        // keep default config on transient error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSubmitApplication = useCallback(
+    async (payload: {
+      driverName: string;
+      phone: string;
+      licensePlate: string;
+      fleetName: string;
+      vehicleType: VehicleType;
+      emailOrPhoneConfirmed: boolean;
+      pddUid: string;
+      hkzmAppDownloadedConfirmed: boolean;
+      thirdAppConfirmed: boolean;
+    }): Promise<DriverApplication | null> => {
+      try {
+        const res = await fetch('/api/applications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json()) as {
+          application?: DriverApplication;
+          error?: string;
+        };
+        if (!res.ok || !data.application) {
+          notify(data.error || '送出登記失敗，請檢查欄位後再試。', 'error');
+          return null;
+        }
+        return data.application;
+      } catch {
+        notify('無法連線至伺服器，請確認網路後再試一次。', 'error');
+        return null;
       }
-      setApplications(next);
-      return true;
     },
     [notify]
   );
-
-  const handleSubmitApplication = useCallback(
-    (newApp: DriverApplication): boolean => {
-      return persistApplications([newApp, ...applications]);
-    },
-    [applications, persistApplications]
-  );
-
-  const handleUpdateApplication = useCallback(
-    (updated: DriverApplication) => {
-      const next = applications.map((item) => (item.id === updated.id ? updated : item));
-      persistApplications(next);
-    },
-    [applications, persistApplications]
-  );
-
-  const handleDeleteApplication = useCallback(
-    (id: string) => {
-      const next = applications.filter((item) => item.id !== id);
-      persistApplications(next);
-    },
-    [applications, persistApplications]
-  );
-
-  const handleResetDemoData = useCallback(() => {
-    const seeded = createSeedApplications();
-    persistApplications(seeded);
-  }, [persistApplications]);
-
-  const handleSaveThirdAppConfig = useCallback((config: ThirdAppConfig) => {
-    setThirdAppConfig(config);
-    saveThirdAppConfig(config);
-  }, []);
 
   const handleNavigate = (view: AppView) => {
     setActiveView(view);
@@ -121,7 +124,7 @@ export default function App() {
         {activeView === 'onboard' && (
           <DriverWizard
             key={wizardKey}
-            existingApplications={applications}
+            secondAppConfig={secondAppConfig}
             thirdAppConfig={thirdAppConfig}
             onSubmitApplication={handleSubmitApplication}
             onGoToStatus={handleGoToStatus}
@@ -131,7 +134,7 @@ export default function App() {
 
         {activeView === 'status' && (
           <StatusTracker
-            applications={applications}
+            secondAppConfig={secondAppConfig}
             thirdAppConfig={thirdAppConfig}
             initialQuery={statusQuery}
             onStartOnboarding={handleStartOnboarding}
@@ -141,6 +144,7 @@ export default function App() {
 
         {activeView === 'guide' && (
           <GuideView
+            secondAppConfig={secondAppConfig}
             thirdAppConfig={thirdAppConfig}
             onStartOnboarding={handleStartOnboarding}
             onNotify={notify}
@@ -149,14 +153,12 @@ export default function App() {
 
         {activeView === 'admin' && (
           <AdminConsole
-            applications={applications}
+            secondAppConfig={secondAppConfig}
             thirdAppConfig={thirdAppConfig}
             adminToken={adminToken}
             onSetAdminToken={setAdminToken}
-            onUpdateApplication={handleUpdateApplication}
-            onDeleteApplication={handleDeleteApplication}
-            onResetDemoData={handleResetDemoData}
-            onSaveThirdAppConfig={handleSaveThirdAppConfig}
+            onSecondAppConfigUpdated={setSecondAppConfig}
+            onThirdAppConfigUpdated={setThirdAppConfig}
             onNotify={notify}
           />
         )}

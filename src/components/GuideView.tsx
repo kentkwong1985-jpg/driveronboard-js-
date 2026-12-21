@@ -9,8 +9,8 @@ import { copyToClipboard } from '../lib/storage';
 import {
   COMPANY_NAME,
   getSafeHttpUrl,
-  HKZM_APP_DOWNLOAD_URL,
   PDD_HOME_IMG_SRC,
+  SecondAppConfig,
   ThirdAppConfig,
   UID_EXAMPLE_IMG_SRC,
   VEHICLE_DESCRIPTIONS,
@@ -18,16 +18,19 @@ import {
 } from '../types/onboarding';
 
 interface GuideViewProps {
+  secondAppConfig: SecondAppConfig;
   thirdAppConfig: ThirdAppConfig;
   onStartOnboarding: () => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
 export default function GuideView({
+  secondAppConfig,
   thirdAppConfig,
   onStartOnboarding,
   onNotify,
 }: GuideViewProps) {
+  const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
 
   const handleCopy = async (label: string, url: string) => {
@@ -132,31 +135,33 @@ export default function GuideView({
       <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-semibold text-[#0057C2]">02. 港珠澳快運 App</p>
+            <p className="text-xs font-semibold text-[#0057C2]">02. {secondAppConfig.name}</p>
             <h2 className="mt-1 text-xl font-bold text-[#0F2D59]">下載安裝 APK，由公司後台開通帳戶</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              司機下載安裝後毋須自行註冊，只需提交車牌、姓名、車隊名字、拼多多商家版 UID 與車輛類型，由{COMPANY_NAME}配置新帳戶後提供登入資料。
+              {secondAppConfig.downloadHint}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <a
-              href={HKZM_APP_DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0057C2] px-4 text-xs font-semibold text-white hover:bg-[#00449E] whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5" />
-              下載 APK
-            </a>
-            <button
-              type="button"
-              onClick={() => handleCopy('港珠澳快運 App', HKZM_APP_DOWNLOAD_URL)}
-              className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <ClipboardCopy className="h-3.5 w-3.5" />
-              複製網址
-            </button>
-          </div>
+          {secondAppConfig.enabled && safeSecondAppUrl && (
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <a
+                href={safeSecondAppUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0057C2] px-4 text-xs font-semibold text-white hover:bg-[#00449E] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                下載 APK
+              </a>
+              <button
+                type="button"
+                onClick={() => handleCopy(secondAppConfig.name, safeSecondAppUrl)}
+                className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5" />
+                複製網址
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">

@@ -15,7 +15,6 @@ import { useState } from 'react';
 import {
   buildDriverSubmissionSummary,
   copyToClipboard,
-  generateCaseId,
   readFromClipboard,
 } from '../lib/storage';
 import {
@@ -23,8 +22,8 @@ import {
   COMPANY_NAME,
   DriverApplication,
   getSafeHttpUrl,
-  HKZM_APP_DOWNLOAD_URL,
   PDD_HOME_IMG_SRC,
+  SecondAppConfig,
   ThirdAppConfig,
   UID_EXAMPLE_IMG_SRC,
   VEHICLE_DESCRIPTIONS,
@@ -33,9 +32,19 @@ import {
 } from '../types/onboarding';
 
 interface DriverWizardProps {
-  existingApplications: DriverApplication[];
+  secondAppConfig: SecondAppConfig;
   thirdAppConfig: ThirdAppConfig;
-  onSubmitApplication: (app: DriverApplication) => boolean;
+  onSubmitApplication: (payload: {
+    driverName: string;
+    phone: string;
+    licensePlate: string;
+    fleetName: string;
+    vehicleType: VehicleType;
+    emailOrPhoneConfirmed: boolean;
+    pddUid: string;
+    hkzmAppDownloadedConfirmed: boolean;
+    thirdAppConfirmed: boolean;
+  }) => Promise<DriverApplication | null>;
   onGoToStatus: (query: string) => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -50,7 +59,7 @@ const STEPS: { number: StepNumber; short: string }[] = [
 ];
 
 export default function DriverWizard({
-  existingApplications,
+  secondAppConfig,
   thirdAppConfig,
   onSubmitApplication,
   onGoToStatus,
@@ -58,6 +67,7 @@ export default function DriverWizard({
 }: DriverWizardProps) {
   const [step, setStep] = useState<StepNumber>(1);
   const [submittedApp, setSubmittedApp] = useState<DriverApplication | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Step 1 state
   const [emailOrPhoneConfirmed, setEmailOrPhoneConfirmed] = useState(false);
@@ -78,7 +88,10 @@ export default function DriverWizard({
   const [thirdAppConfirmed, setThirdAppConfirmed] = useState(false);
   const [step3Errors, setStep3Errors] = useState<Record<string, string>>({});
 
+  const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
+  const totalAppCount =
+    1 + (secondAppConfig.enabled ? 1 : 0) + (thirdAppConfig.enabled ? 1 : 0);
 
   const handlePasteUid = async () => {
     const raw = await readFromClipboard();
@@ -131,8 +144,8 @@ export default function DriverWizard({
     }
     if (!licensePlate.trim()) errors.licensePlate = '請輸入車牌號碼（例如 VG 8821）。';
     if (!fleetName.trim()) errors.fleetName = '請輸入所屬車隊名字（若無可填「獨立個體司機」）。';
-    if (!hkzmAppDownloadedConfirmed) {
-      errors.hkzmApp = '請勾選確認已下載並安裝「港珠澳快運 App」。';
+    if (secondAppConfig.enabled && !hkzmAppDownloadedConfirmed) {
+      errors.hkzmApp = `請勾選確認已下載並安裝「${secondAppConfig.name}」。`;
     }
     if (thirdAppConfig.enabled && !thirdAppConfirmed) {
       errors.thirdApp = `請勾選確認已下載並安裝「${thirdAppConfig.name}」。`;
@@ -144,36 +157,30 @@ export default function DriverWizard({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleFinalSubmit = () => {
-    const now = new Date().toISOString();
-    const cleanUid = pddUid.replace(/\D+/g, '');
+  const handleFinalSubmit = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const cleanUid = pddUid.replace(/\D+/g, '');
+      const created = await onSubmitApplication({
+        driverName: driverName.trim(),
+        phone: phone.trim(),
+        licensePlate: licensePlate.trim().toUpperCase(),
+        fleetName: fleetName.trim(),
+        vehicleType,
+        emailOrPhoneConfirmed,
+        pddUid: cleanUid,
+        hkzmAppDownloadedConfirmed: secondAppConfig.enabled ? hkzmAppDownloadedConfirmed : false,
+        thirdAppConfirmed: thirdAppConfig.enabled ? thirdAppConfirmed : false,
+      });
 
-    const newApp: DriverApplication = {
-      id: generateCaseId(existingApplications),
-      createdAt: now,
-      updatedAt: now,
-      driverName: driverName.trim(),
-      phone: phone.trim(),
-      licensePlate: licensePlate.trim().toUpperCase(),
-      fleetName: fleetName.trim(),
-      vehicleType,
-      emailOrPhoneConfirmed,
-      pddUid: cleanUid,
-      hkzmAppDownloadedConfirmed,
-      thirdAppConfirmed: thirdAppConfig.enabled ? thirdAppConfirmed : false,
-      status: 'pending_review',
-      hkzmAccount: '',
-      hkzmTempPassword: '',
-      thirdAppAccount: '',
-      thirdAppTempPassword: '',
-      specialistNote: '',
-    };
-
-    const ok = onSubmitApplication(newApp);
-    if (ok) {
-      setSubmittedApp(newApp);
-      onNotify(`登記已送出，案件編號：${newApp.id}`, 'success');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (created) {
+        setSubmittedApp(created);
+        onNotify(`登記已送出，案件編號：${created.id}`, 'success');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -196,7 +203,9 @@ export default function DriverWizard({
   };
 
   const handleCopySummary = async (app: DriverApplication) => {
-    const ok = await copyToClipboard(buildDriverSubmissionSummary(app));
+    const ok = await copyToClipboard(
+      buildDriverSubmissionSummary(app, secondAppConfig, thirdAppConfig)
+    );
     onNotify(
       ok ? '已複製入職摘要，可直接貼到 WhatsApp 傳給招攬專員。' : '複製失敗，請手動選取文字複製。',
       ok ? 'success' : 'error'
@@ -217,7 +226,14 @@ export default function DriverWizard({
                 已收到您的入職資料
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                {COMPANY_NAME}專員核對資料後，會於後台開通「港珠澳快運 App」{thirdAppConfig.enabled ? `及「${thirdAppConfig.name}」` : ''}帳戶，並透過 WhatsApp 與進度查詢頁提供登入資訊。
+                {COMPANY_NAME}專員核對資料後，會於後台開通
+                {[
+                  secondAppConfig.enabled ? `「${secondAppConfig.name}」` : '',
+                  thirdAppConfig.enabled ? `「${thirdAppConfig.name}」` : '',
+                ]
+                  .filter(Boolean)
+                  .join('及') || '指定 App '}
+                帳戶，並透過 WhatsApp 與進度查詢頁提供登入資訊。
               </p>
             </div>
           </div>
@@ -251,15 +267,17 @@ export default function DriverWizard({
           </div>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <a
-              href={HKZM_APP_DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              <Download className="h-4 w-4 text-[#0057C2]" />
-              下載港珠澳快運 App (APK)
-            </a>
+            {secondAppConfig.enabled && safeSecondAppUrl && (
+              <a
+                href={safeSecondAppUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4 text-[#0057C2]" />
+                下載{secondAppConfig.name}
+              </a>
+            )}
             {thirdAppConfig.enabled && safeThirdAppUrl && (
               <a
                 href={safeThirdAppUrl}
@@ -325,10 +343,10 @@ export default function DriverWizard({
             <span aria-hidden="true">·</span>
             <span>配送司機入職登記</span>
             <span aria-hidden="true">·</span>
-            <span>需安裝 App：{thirdAppConfig.enabled ? '3 款' : '2 款'}</span>
+            <span>需安裝 App：{totalAppCount} 款</span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl [text-wrap:balance]">
-            4 步完成 3 款配送 App 安裝與開戶登記
+            4 步完成 {totalAppCount} 款配送 App 安裝與開戶登記
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600 sm:text-base">
             完成拼多多商家版註冊後直接複製貼上帳戶 UID（無需上傳截圖），並下載安裝其餘指定 App 後填寫開戶資料。
@@ -634,64 +652,70 @@ export default function DriverWizard({
                 <span>下載指定 App 並填寫開戶資料</span>
               </div>
               <h2 className="mt-2 text-xl font-bold text-[#0F2D59]">
-                安裝港珠澳快運與第 3 個 App 並填寫車輛資料
+                {secondAppConfig.enabled && thirdAppConfig.enabled
+                  ? '安裝指定配送 App 並填寫車輛資料'
+                  : '確認安裝並填寫車輛資料'}
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                以下兩款 App 均由{COMPANY_NAME}於後台開通帳戶後提供登入資料，請先點擊下方按鈕下載安裝，再填寫車輛與司機資料。
+                以下指定 App 均由{COMPANY_NAME}於後台開通帳戶後提供登入資料，請先點擊下方按鈕下載安裝，再填寫車輛與司機資料。
               </p>
 
               {/* App 2 Download Card */}
-              <div className="mt-6 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold text-[#0057C2]">第 2 個必裝 App</p>
-                    <h3 className="mt-0.5 text-base font-bold text-[#0F2D59]">港珠澳快運 App（Android APK）</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                      下載後請允許瀏覽器「安裝未知應用程式」以完成安裝；登入帳號將由我司後台配置後發送。
-                    </p>
+              {secondAppConfig.enabled && (
+                <div className="mt-6 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-[#0057C2]">第 2 個必裝 App</p>
+                      <h3 className="mt-0.5 text-base font-bold text-[#0F2D59]">{secondAppConfig.name}</h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                        {secondAppConfig.downloadHint}
+                      </p>
+                    </div>
+                    {safeSecondAppUrl && (
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <a
+                          href={safeSecondAppUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0057C2] px-4 text-xs font-semibold text-white hover:bg-[#00449E] whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          下載安裝
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyLink(secondAppConfig.name, safeSecondAppUrl)}
+                          className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                        >
+                          <ClipboardCopy className="h-3.5 w-3.5" />
+                          複製網址
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    <a
-                      href={HKZM_APP_DOWNLOAD_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0057C2] px-4 text-xs font-semibold text-white hover:bg-[#00449E] whitespace-nowrap"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      下載港珠澳快運
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyLink('港珠澳快運 App', HKZM_APP_DOWNLOAD_URL)}
-                      className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                    >
-                      <ClipboardCopy className="h-3.5 w-3.5" />
-                      複製網址
-                    </button>
-                  </div>
+                  <label
+                    htmlFor="confirm-hkzm-app"
+                    className="mt-3.5 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5"
+                  >
+                    <input
+                      id="confirm-hkzm-app"
+                      type="checkbox"
+                      checked={hkzmAppDownloadedConfirmed}
+                      onChange={(e) => {
+                        setHkzmAppDownloadedConfirmed(e.target.checked);
+                        setStep3Errors((prev) => ({ ...prev, hkzmApp: '' }));
+                      }}
+                      className="h-5 w-5 shrink-0 accent-[#0057C2]"
+                    />
+                    <span className="text-xs font-medium text-slate-800 sm:text-sm">
+                      {secondAppConfig.reminder}
+                    </span>
+                  </label>
+                  {step3Errors.hkzmApp && (
+                    <p className="mt-2 text-xs font-medium text-[#C2410C]">{step3Errors.hkzmApp}</p>
+                  )}
                 </div>
-                <label
-                  htmlFor="confirm-hkzm-app"
-                  className="mt-3.5 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5"
-                >
-                  <input
-                    id="confirm-hkzm-app"
-                    type="checkbox"
-                    checked={hkzmAppDownloadedConfirmed}
-                    onChange={(e) => {
-                      setHkzmAppDownloadedConfirmed(e.target.checked);
-                      setStep3Errors((prev) => ({ ...prev, hkzmApp: '' }));
-                    }}
-                    className="h-5 w-5 shrink-0 accent-[#0057C2]"
-                  />
-                  <span className="text-xs font-medium text-slate-800 sm:text-sm">
-                    我已下載並安裝「港珠澳快運 App」，等待專員開通後提供帳號
-                  </span>
-                </label>
-                {step3Errors.hkzmApp && (
-                  <p className="mt-2 text-xs font-medium text-[#C2410C]">{step3Errors.hkzmApp}</p>
-                )}
-              </div>
+              )}
 
               {/* App 3 Download Card */}
               {thirdAppConfig.enabled && (
@@ -911,12 +935,14 @@ export default function DriverWizard({
                   <dt className="text-sm text-slate-500">未註冊電郵／號碼確認</dt>
                   <dd className="text-sm font-medium text-[#15803D]">已確認使用新號碼</dd>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">港珠澳快運 App</dt>
-                  <dd className="text-sm font-medium text-[#15803D]">
-                    {hkzmAppDownloadedConfirmed ? '已確認下載安裝' : '尚未確認'}
-                  </dd>
-                </div>
+                {secondAppConfig.enabled && (
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                    <dt className="text-sm text-slate-500">{secondAppConfig.name}</dt>
+                    <dd className="text-sm font-medium text-[#15803D]">
+                      {hkzmAppDownloadedConfirmed ? '已確認下載安裝' : '尚未確認'}
+                    </dd>
+                  </div>
+                )}
                 {thirdAppConfig.enabled && (
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
                     <dt className="text-sm text-slate-500">{thirdAppConfig.name}</dt>
@@ -960,10 +986,11 @@ export default function DriverWizard({
                 </button>
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={handleFinalSubmit}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-7 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-7 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                 >
-                  確認送出登記
+                  {isSubmitting ? '送出中…' : '確認送出登記'}
                   <CheckCircle2 className="h-4 w-4" />
                 </button>
               </div>
@@ -1036,15 +1063,17 @@ export default function DriverWizard({
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h3 className="text-sm font-semibold text-[#0F2D59]">APK 快速下載連結</h3>
             <div className="mt-3 space-y-2.5">
-              <a
-                href={HKZM_APP_DOWNLOAD_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="flex h-10 w-full items-center justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 text-xs font-semibold text-slate-800 hover:border-[#0057C2] hover:text-[#0057C2]"
-              >
-                <span>港珠澳快運 App (APK)</span>
-                <Download className="h-3.5 w-3.5 shrink-0" />
-              </a>
+              {secondAppConfig.enabled && safeSecondAppUrl && (
+                <a
+                  href={safeSecondAppUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex h-10 w-full items-center justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 text-xs font-semibold text-slate-800 hover:border-[#0057C2] hover:text-[#0057C2]"
+                >
+                  <span className="truncate pr-2">{secondAppConfig.name}</span>
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                </a>
+              )}
               {thirdAppConfig.enabled && safeThirdAppUrl && (
                 <a
                   href={safeThirdAppUrl}
@@ -1058,7 +1087,7 @@ export default function DriverWizard({
               )}
             </div>
             <p className="mt-3 text-xs leading-relaxed text-slate-500">
-              以上兩款 App 均需由{COMPANY_NAME}開通帳戶後提供登入帳號與密碼。
+              以上指定 App 均需由{COMPANY_NAME}開通帳戶後提供登入帳號與密碼。
             </p>
           </div>
         </aside>

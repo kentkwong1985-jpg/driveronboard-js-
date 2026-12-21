@@ -7,20 +7,20 @@ import {
   KeyRound,
   Search,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { copyToClipboard, formatDateTime } from '../lib/storage';
 import {
   ApplicationStatus,
   COMPANY_NAME,
   DriverApplication,
   getSafeHttpUrl,
-  HKZM_APP_DOWNLOAD_URL,
+  SecondAppConfig,
   STATUS_LABELS,
   ThirdAppConfig,
 } from '../types/onboarding';
 
 interface StatusTrackerProps {
-  applications: DriverApplication[];
+  secondAppConfig: SecondAppConfig;
   thirdAppConfig: ThirdAppConfig;
   initialQuery?: string;
   onStartOnboarding: () => void;
@@ -40,44 +40,64 @@ function getStageIndex(status: ApplicationStatus): number {
 }
 
 export default function StatusTracker({
-  applications,
+  secondAppConfig,
   thirdAppConfig,
   initialQuery = '',
   onStartOnboarding,
   onNotify,
 }: StatusTrackerProps) {
   const [query, setQuery] = useState(initialQuery);
-  const [activeQuery, setActiveQuery] = useState(initialQuery);
+  const [searchedQuery, setSearchedQuery] = useState('');
+  const [matchedApps, setMatchedApps] = useState<DriverApplication[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
+  const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
+
+  const performLookup = useCallback(async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setSearchedQuery('');
+      setMatchedApps([]);
+      setErrorMsg('');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+    setSearchedQuery(trimmed);
+
+    try {
+      const res = await fetch(`/api/applications/lookup?q=${encodeURIComponent(trimmed)}`);
+      const payload = (await res.json()) as {
+        applications?: DriverApplication[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setMatchedApps([]);
+        setErrorMsg(payload.error || '查詢失敗，請確認輸入內容。');
+        return;
+      }
+      setMatchedApps(payload.applications ?? []);
+    } catch {
+      setMatchedApps([]);
+      setErrorMsg('無法連線至伺服器，請稍後再試。');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (initialQuery) {
       setQuery(initialQuery);
-      setActiveQuery(initialQuery);
+      void performLookup(initialQuery);
     }
-  }, [initialQuery]);
-
-  const normalizedQuery = activeQuery.trim().toLowerCase().replace(/\s+/g, '');
-
-  const matchedApps = normalizedQuery
-    ? applications.filter((app) => {
-        const haystacks = [
-          app.id,
-          app.licensePlate,
-          app.phone,
-          app.pddUid,
-          app.driverName,
-        ];
-        return haystacks.some((item) =>
-          item.toLowerCase().replace(/\s+/g, '').includes(normalizedQuery)
-        );
-      })
-    : [];
+  }, [initialQuery, performLookup]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setActiveQuery(query);
+    void performLookup(query);
   };
 
   const handleCopy = async (label: string, value: string) => {
@@ -97,7 +117,14 @@ export default function StatusTracker({
           查詢帳號開通進度與登入資料
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          輸入案件編號、車牌號碼、聯絡電話或拼多多 UID，即時查看審核狀態與港珠澳快運{thirdAppConfig.enabled ? `／${thirdAppConfig.name}` : ''}登入資訊。
+          請輸入完整的案件編號、車牌號碼、聯絡電話或拼多多 UID，即時查看審核狀態與
+          {[
+            secondAppConfig.enabled ? secondAppConfig.name : '',
+            thirdAppConfig.enabled ? thirdAppConfig.name : '',
+          ]
+            .filter(Boolean)
+            .join('／') || '配送 App'}
+          登入資訊。
         </p>
 
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-3 sm:flex-row">
@@ -105,7 +132,7 @@ export default function StatusTracker({
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="例如：ZX-20261219-018 或 WZ 7753 或 91234567"
+              placeholder="例如：ZX-20261221-001 或 KK2345 或 64898603"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-12 w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
@@ -113,33 +140,21 @@ export default function StatusTracker({
           </div>
           <button
             type="submit"
-            className="inline-flex h-12 shrink-0 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
+            disabled={loading}
+            className="inline-flex h-12 shrink-0 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
           >
-            查詢進度
+            {loading ? '查詢中…' : '查詢進度'}
           </button>
         </form>
-
-        {applications.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-500">
-            <span>示範查詢：</span>
-            {applications.slice(0, 3).map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                onClick={() => {
-                  setQuery(sample.id);
-                  setActiveQuery(sample.id);
-                }}
-                className="font-mono text-[#0057C2] underline-offset-2 hover:underline cursor-pointer tabular-nums"
-              >
-                {sample.id}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      {!normalizedQuery ? (
+      {errorMsg && (
+        <div role="alert" className="mb-6 rounded-xl border border-[#FDBA74] bg-[#FFF7ED] px-4 py-3 text-sm text-[#9A3412]">
+          {errorMsg}
+        </div>
+      )}
+
+      {!searchedQuery ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
           <Clock className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-3 text-base font-semibold text-slate-900">請輸入查詢條件開始檢索</p>
@@ -154,11 +169,15 @@ export default function StatusTracker({
             前往司機入職登記
           </button>
         </div>
+      ) : loading ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          正在查詢案件進度…
+        </div>
       ) : matchedApps.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-900">找不到符合「{activeQuery}」的案件</p>
+          <p className="text-base font-semibold text-slate-900">找不到符合「{searchedQuery}」的案件</p>
           <p className="mt-1.5 text-sm text-slate-500">
-            請確認案件編號、車牌或電話是否輸入正確，或聯絡您的招攬專員協助查詢。
+            請確認輸入的是完整的案件編號、車牌、電話或拼多多 UID，或聯絡您的招攬專員協助查詢。
           </p>
         </div>
       ) : (
@@ -208,7 +227,6 @@ export default function StatusTracker({
                   </div>
                 </div>
 
-                {/* Timeline */}
                 <div className="mt-6 grid gap-4 sm:grid-cols-3">
                   {PROGRESS_STAGES.map((stage, idx) => {
                     const completed = !isIssue && idx < stageIdx;
@@ -264,64 +282,66 @@ export default function StatusTracker({
 
                 {isDone && (
                   <div className="mt-6 space-y-4">
-                    {/* HKZM Express App */}
-                    <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-sm font-bold text-[#166534]">
-                          <KeyRound className="h-4 w-4" />
-                          <span>港珠澳快運 App 登入資訊</span>
-                        </div>
-                        <a
-                          href={HKZM_APP_DOWNLOAD_URL}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#166534] underline-offset-2 hover:underline"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          下載 App
-                        </a>
-                      </div>
-                      <div className="mt-3.5 grid gap-3 sm:grid-cols-2">
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
-                          <div className="min-w-0">
-                            <p className="text-xs text-slate-500">登入帳號</p>
-                            <p className="truncate font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                              {app.hkzmAccount || '（請聯絡專員取得）'}
-                            </p>
+                    {secondAppConfig.enabled && (
+                      <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-sm font-bold text-[#166534]">
+                            <KeyRound className="h-4 w-4" />
+                            <span>{secondAppConfig.name} 登入資訊</span>
                           </div>
-                          {app.hkzmAccount && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy('港珠澳快運帳號', app.hkzmAccount)}
-                              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          {safeSecondAppUrl && (
+                            <a
+                              href={safeSecondAppUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#166534] underline-offset-2 hover:underline"
                             >
-                              <ClipboardCopy className="h-3.5 w-3.5" />
-                              複製
-                            </button>
+                              <Download className="h-3.5 w-3.5" />
+                              下載 App
+                            </a>
                           )}
                         </div>
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
-                          <div className="min-w-0">
-                            <p className="text-xs text-slate-500">初始密碼／登入指示</p>
-                            <p className="truncate font-mono text-sm font-semibold text-slate-900">
-                              {app.hkzmTempPassword || '（請聯絡專員取得）'}
-                            </p>
+                        <div className="mt-3.5 grid gap-3 sm:grid-cols-2">
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
+                            <div className="min-w-0">
+                              <p className="text-xs text-slate-500">登入帳號</p>
+                              <p className="truncate font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                                {app.hkzmAccount || '（請聯絡專員取得）'}
+                              </p>
+                            </div>
+                            {app.hkzmAccount && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(`${secondAppConfig.name}帳號`, app.hkzmAccount)}
+                                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <ClipboardCopy className="h-3.5 w-3.5" />
+                                複製
+                              </button>
+                            )}
                           </div>
-                          {app.hkzmTempPassword && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy('港珠澳快運密碼', app.hkzmTempPassword)}
-                              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                            >
-                              <ClipboardCopy className="h-3.5 w-3.5" />
-                              複製
-                            </button>
-                          )}
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
+                            <div className="min-w-0">
+                              <p className="text-xs text-slate-500">初始密碼／登入指示</p>
+                              <p className="truncate font-mono text-sm font-semibold text-slate-900">
+                                {app.hkzmTempPassword || '（請聯絡專員取得）'}
+                              </p>
+                            </div>
+                            {app.hkzmTempPassword && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(`${secondAppConfig.name}密碼`, app.hkzmTempPassword)}
+                                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <ClipboardCopy className="h-3.5 w-3.5" />
+                                複製
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    )}
 
-                    {/* App 3 Account Credentials */}
                     {thirdAppConfig.enabled && (
                       <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
