@@ -33,6 +33,7 @@ const THIRD_APP_DEFAULT_URL =
 
 interface ManagedAppConfig {
   enabled: boolean;
+  visibleToDrivers?: boolean;
   name: string;
   downloadHint: string;
   downloadUrl: string;
@@ -78,12 +79,17 @@ const DEFAULT_SECOND_APP_CONFIG: ManagedAppConfig = {
 
 const DEFAULT_THIRD_APP_CONFIG: ManagedAppConfig = {
   enabled: true,
+  visibleToDrivers: true,
   name: '第 3 個指定 App（國際配送端）',
   downloadHint:
     '請點擊下方連結下載並安裝 Android APK，安裝完成後等待忠迅物流有限公司於後台開通帳戶並提供登入資料。',
   downloadUrl: THIRD_APP_DEFAULT_URL,
   reminder: '我已下載並安裝此 App，了解需由忠迅物流有限公司開通帳戶後提供登入資料。',
 };
+
+function isAppVisibleToDrivers(config: ManagedAppConfig): boolean {
+  return config.enabled && config.visibleToDrivers !== false;
+}
 
 function createDemoApplications(): DriverApplication[] {
   return [
@@ -153,6 +159,10 @@ async function ensureStoreLoaded(): Promise<ServerStore> {
       thirdAppConfig: {
         ...DEFAULT_THIRD_APP_CONFIG,
         ...(parsed.thirdAppConfig && typeof parsed.thirdAppConfig === 'object' ? parsed.thirdAppConfig : {}),
+        visibleToDrivers:
+          parsed.thirdAppConfig && typeof parsed.thirdAppConfig === 'object'
+            ? parsed.thirdAppConfig.visibleToDrivers !== false
+            : true,
       },
       claimedPasswordHash: typeof parsed.claimedPasswordHash === 'string' ? parsed.claimedPasswordHash : null,
     };
@@ -396,7 +406,8 @@ async function startServer() {
       res.status(400).json({ error: `請確認已下載並安裝「${store.secondAppConfig.name}」。` });
       return;
     }
-    if (store.thirdAppConfig.enabled && !thirdAppConfirmed) {
+    const thirdAppRequired = isAppVisibleToDrivers(store.thirdAppConfig);
+    if (thirdAppRequired && !thirdAppConfirmed) {
       res.status(400).json({ error: `請確認已下載並安裝「${store.thirdAppConfig.name}」。` });
       return;
     }
@@ -414,7 +425,7 @@ async function startServer() {
       emailOrPhoneConfirmed: true,
       pddUid,
       hkzmAppDownloadedConfirmed: store.secondAppConfig.enabled ? hkzmAppDownloadedConfirmed : false,
-      thirdAppConfirmed: store.thirdAppConfig.enabled ? thirdAppConfirmed : false,
+      thirdAppConfirmed: thirdAppRequired ? thirdAppConfirmed : false,
       status: 'pending_review',
       hkzmAccount: '',
       hkzmTempPassword: '',
@@ -687,6 +698,7 @@ async function startServer() {
     const store = await ensureStoreLoaded();
     const updated: ManagedAppConfig = {
       enabled: body.enabled === true,
+      visibleToDrivers: body.visibleToDrivers !== false,
       name: sanitizeText(body.name, 80) || '第 3 個指定 App',
       downloadHint: sanitizeText(body.downloadHint, 500),
       downloadUrl,

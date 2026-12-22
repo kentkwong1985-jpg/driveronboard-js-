@@ -22,6 +22,7 @@ import {
   COMPANY_NAME,
   DriverApplication,
   getSafeHttpUrl,
+  isAppVisibleToDrivers,
   PDD_HOME_IMG_SRC,
   PDD_REGISTER_ENTRY_IMG_SRC,
   PDD_REGISTER_FORM_IMG_SRC,
@@ -90,10 +91,11 @@ export default function DriverWizard({
   const [thirdAppConfirmed, setThirdAppConfirmed] = useState(false);
   const [step3Errors, setStep3Errors] = useState<Record<string, string>>({});
 
+  const showThirdApp = isAppVisibleToDrivers(thirdAppConfig);
   const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
   const totalAppCount =
-    1 + (secondAppConfig.enabled ? 1 : 0) + (thirdAppConfig.enabled ? 1 : 0);
+    1 + (secondAppConfig.enabled ? 1 : 0) + (showThirdApp ? 1 : 0);
 
   const handlePasteUid = async () => {
     const raw = await readFromClipboard();
@@ -149,7 +151,7 @@ export default function DriverWizard({
     if (secondAppConfig.enabled && !hkzmAppDownloadedConfirmed) {
       errors.hkzmApp = `請勾選確認已下載並安裝「${secondAppConfig.name}」。`;
     }
-    if (thirdAppConfig.enabled && !thirdAppConfirmed) {
+    if (showThirdApp && !thirdAppConfirmed) {
       errors.thirdApp = `請勾選確認已下載並安裝「${thirdAppConfig.name}」。`;
     }
     setStep3Errors(errors);
@@ -173,7 +175,7 @@ export default function DriverWizard({
         emailOrPhoneConfirmed,
         pddUid: cleanUid,
         hkzmAppDownloadedConfirmed: secondAppConfig.enabled ? hkzmAppDownloadedConfirmed : false,
-        thirdAppConfirmed: thirdAppConfig.enabled ? thirdAppConfirmed : false,
+        thirdAppConfirmed: showThirdApp ? thirdAppConfirmed : false,
       });
 
       if (created) {
@@ -231,7 +233,7 @@ export default function DriverWizard({
                 {COMPANY_NAME}專員核對資料後，會於後台開通
                 {[
                   secondAppConfig.enabled ? `「${secondAppConfig.name}」` : '',
-                  thirdAppConfig.enabled ? `「${thirdAppConfig.name}」` : '',
+                  showThirdApp ? `「${thirdAppConfig.name}」` : '',
                 ]
                   .filter(Boolean)
                   .join('及') || '指定 App '}
@@ -280,7 +282,7 @@ export default function DriverWizard({
                 下載{secondAppConfig.name}
               </a>
             )}
-            {thirdAppConfig.enabled && safeThirdAppUrl && (
+            {showThirdApp && safeThirdAppUrl && (
               <a
                 href={safeThirdAppUrl}
                 target="_blank"
@@ -731,7 +733,7 @@ export default function DriverWizard({
                 <span>下載指定 App 並填寫開戶資料</span>
               </div>
               <h2 className="mt-2 text-xl font-bold text-[#0F2D59]">
-                {secondAppConfig.enabled && thirdAppConfig.enabled
+                {secondAppConfig.enabled && showThirdApp
                   ? '安裝指定配送 App 並填寫車輛資料'
                   : '確認安裝並填寫車輛資料'}
               </h2>
@@ -797,7 +799,7 @@ export default function DriverWizard({
               )}
 
               {/* App 3 Download Card */}
-              {thirdAppConfig.enabled && (
+              {showThirdApp && (
                 <div className="mt-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
@@ -1022,7 +1024,7 @@ export default function DriverWizard({
                     </dd>
                   </div>
                 )}
-                {thirdAppConfig.enabled && (
+                {showThirdApp && (
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
                     <dt className="text-sm text-slate-500">{thirdAppConfig.name}</dt>
                     <dd className="text-sm font-medium text-[#15803D]">
@@ -1153,7 +1155,7 @@ export default function DriverWizard({
                   <Download className="h-3.5 w-3.5 shrink-0" />
                 </a>
               )}
-              {thirdAppConfig.enabled && safeThirdAppUrl && (
+              {showThirdApp && safeThirdAppUrl && (
                 <a
                   href={safeThirdAppUrl}
                   target="_blank"

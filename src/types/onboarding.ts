@@ -66,6 +66,7 @@ export interface DriverApplication {
 
 export interface ManagedAppConfig {
   enabled: boolean;
+  visibleToDrivers?: boolean;
   name: string;
   downloadHint: string;
   downloadUrl: string;
@@ -74,6 +75,10 @@ export interface ManagedAppConfig {
 
 export type SecondAppConfig = ManagedAppConfig;
 export type ThirdAppConfig = ManagedAppConfig;
+
+export function isAppVisibleToDrivers(config: ManagedAppConfig): boolean {
+  return config.enabled && config.visibleToDrivers !== false;
+}
 
 export type AppView = 'onboard' | 'status' | 'guide' | 'admin';
 

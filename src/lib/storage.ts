@@ -2,6 +2,7 @@ import {
   COMPANY_NAME,
   DriverApplication,
   HKZM_APP_DOWNLOAD_URL,
+  isAppVisibleToDrivers,
   SecondAppConfig,
   STATUS_LABELS,
   THIRD_APP_DEFAULT_DOWNLOAD_URL,
@@ -19,6 +20,7 @@ export const DEFAULT_SECOND_APP_CONFIG: SecondAppConfig = {
 
 export const DEFAULT_THIRD_APP_CONFIG: ThirdAppConfig = {
   enabled: true,
+  visibleToDrivers: true,
   name: '第 3 個指定 App（國際配送端）',
   downloadHint:
     '請點擊下方連結下載並安裝 Android APK，安裝完成後等待忠迅物流有限公司於後台開通帳戶並提供登入資料。',
@@ -52,7 +54,7 @@ export function buildDriverSubmissionSummary(
   if (secondAppConfig.enabled) {
     lines.push(`${secondAppConfig.name}：${app.hkzmAppDownloadedConfirmed ? '已下載安裝' : '待下載'}`);
   }
-  if (thirdAppConfig.enabled) {
+  if (isAppVisibleToDrivers(thirdAppConfig)) {
     lines.push(`${thirdAppConfig.name}：${app.thirdAppConfirmed ? '已下載安裝' : '待下載'}`);
   }
   return lines.join('\n');
@@ -83,7 +85,7 @@ export function buildAccountReadyMessage(
     sectionIdx += 1;
   }
 
-  if (thirdAppConfig.enabled) {
+  if (isAppVisibleToDrivers(thirdAppConfig)) {
     lines.push(
       '',
       `${numerals[sectionIdx - 1] ?? `${sectionIdx}.`} ${thirdAppConfig.name}`,

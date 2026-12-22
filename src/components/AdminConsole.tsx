@@ -399,6 +399,7 @@ export default function AdminConsole({
         },
         body: JSON.stringify({
           enabled: app3Draft.enabled,
+          visibleToDrivers: app3Draft.visibleToDrivers !== false,
           name: app3Draft.name.trim() || '第 3 個指定 App',
           downloadHint: app3Draft.downloadHint.trim(),
           downloadUrl: app3Draft.downloadUrl.trim(),
@@ -715,13 +716,39 @@ export default function AdminConsole({
               <label className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3">
                 <div>
                   <p className="text-sm font-semibold text-slate-900">啟用第 3 個 App 安裝步驟</p>
-                  <p className="text-xs text-slate-500">開啟後司機須確認下載安裝，後台並提供專屬帳號回填欄</p>
+                  <p className="text-xs text-slate-500">開啟後後台提供專屬帳號回填欄</p>
                 </div>
                 <input
                   type="checkbox"
                   checked={app3Draft.enabled}
                   onChange={(e) => setApp3Draft((prev) => ({ ...prev, enabled: e.target.checked }))}
                   className="h-5 w-5 accent-[#0057C2]"
+                />
+              </label>
+
+              <label
+                className={`flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border px-4 py-3 transition-colors ${
+                  !app3Draft.enabled
+                    ? 'border-slate-200 bg-slate-50 opacity-60'
+                    : app3Draft.visibleToDrivers !== false
+                      ? 'border-slate-200 bg-[#F8FAFC]'
+                      : 'border-[#FDBA74] bg-[#FFF7ED]'
+                }`}
+              >
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">顯示給司機看</p>
+                  <p className="text-xs text-slate-500">
+                    開啟時，司機入職登記、教學指引與進度查詢頁皆會顯示此 App 並要求勾選確認；關閉時僅保留後台設定供內部管理
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!app3Draft.enabled}
+                  checked={app3Draft.enabled && app3Draft.visibleToDrivers !== false}
+                  onChange={(e) =>
+                    setApp3Draft((prev) => ({ ...prev, visibleToDrivers: e.target.checked }))
+                  }
+                  className="h-5 w-5 shrink-0 accent-[#0057C2]"
                 />
               </label>
 
@@ -1065,7 +1092,12 @@ export default function AdminConsole({
 
                     {thirdAppConfig.enabled && (
                       <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
-                        <p className="text-xs font-bold text-[#0F2D59]">{thirdAppConfig.name} 帳戶</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[#0F2D59]">{thirdAppConfig.name} 帳戶</p>
+                          {thirdAppConfig.visibleToDrivers === false && (
+                            <span className="text-[11px] font-medium text-[#9A3412]">對司機隱藏</span>
+                          )}
+                        </div>
                         <input
                           type="text"
                           aria-label={`${thirdAppConfig.name}登入帳號`}

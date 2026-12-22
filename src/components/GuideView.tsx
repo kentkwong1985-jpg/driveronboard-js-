@@ -9,6 +9,7 @@ import { copyToClipboard } from '../lib/storage';
 import {
   COMPANY_NAME,
   getSafeHttpUrl,
+  isAppVisibleToDrivers,
   PDD_HOME_IMG_SRC,
   PDD_REGISTER_ENTRY_IMG_SRC,
   PDD_REGISTER_FORM_IMG_SRC,
@@ -32,8 +33,10 @@ export default function GuideView({
   onStartOnboarding,
   onNotify,
 }: GuideViewProps) {
+  const showThirdApp = isAppVisibleToDrivers(thirdAppConfig);
   const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
+  const totalAppCount = 1 + (secondAppConfig.enabled ? 1 : 0) + (showThirdApp ? 1 : 0);
 
   const handleCopy = async (label: string, url: string) => {
     const ok = await copyToClipboard(url);
@@ -50,10 +53,10 @@ export default function GuideView({
             <span>司機入職圖文教學</span>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl">
-            3 款 App 下載與帳戶 UID 取得指南
+            {totalAppCount} 款 App 下載與帳戶 UID 取得指南
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            初次入職的師傅請依照下方步驟安裝 3 款配送 App，完成拼多多商家版註冊後直接複製貼上帳戶 UID 即可（不用截圖）。
+            初次入職的師傅請依照下方步驟安裝 {totalAppCount} 款配送 App，完成拼多多商家版註冊後直接複製貼上帳戶 UID 即可（不用截圖）。
           </p>
         </div>
 
@@ -202,38 +205,40 @@ export default function GuideView({
       </div>
 
       {/* Section 3: App 3 Download */}
-      <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold text-[#0057C2]">03. {thirdAppConfig.name}</p>
-            <h2 className="mt-1 text-xl font-bold text-[#0F2D59]">下載安裝，等待我司開通帳戶</h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              {thirdAppConfig.downloadHint}
-            </p>
-          </div>
-          {thirdAppConfig.enabled && safeThirdAppUrl && (
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <a
-                href={safeThirdAppUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0F2D59] px-4 text-xs font-semibold text-white hover:bg-[#1E3A6D] whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                下載安裝
-              </a>
-              <button
-                type="button"
-                onClick={() => handleCopy(thirdAppConfig.name, safeThirdAppUrl)}
-                className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-              >
-                <ClipboardCopy className="h-3.5 w-3.5" />
-                複製網址
-              </button>
+      {showThirdApp && (
+        <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold text-[#0057C2]">03. {thirdAppConfig.name}</p>
+              <h2 className="mt-1 text-xl font-bold text-[#0F2D59]">下載安裝，等待我司開通帳戶</h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                {thirdAppConfig.downloadHint}
+              </p>
             </div>
-          )}
+            {safeThirdAppUrl && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <a
+                  href={safeThirdAppUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0F2D59] px-4 text-xs font-semibold text-white hover:bg-[#1E3A6D] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  下載安裝
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(thirdAppConfig.name, safeThirdAppUrl)}
+                  className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  <ClipboardCopy className="h-3.5 w-3.5" />
+                  複製網址
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

@@ -14,6 +14,7 @@ import {
   COMPANY_NAME,
   DriverApplication,
   getSafeHttpUrl,
+  isAppVisibleToDrivers,
   SecondAppConfig,
   STATUS_LABELS,
   ThirdAppConfig,
@@ -29,7 +30,7 @@ interface StatusTrackerProps {
 
 const PROGRESS_STAGES: { status: ApplicationStatus; title: string; detail: string }[] = [
   { status: 'pending_review', title: '資料已提交', detail: '等待專員核對資料與 UID' },
-  { status: 'ready_to_provision', title: '核對完成', detail: '正於後台建立港珠澳快運與第 3 個 App 帳戶' },
+  { status: 'ready_to_provision', title: '核對完成', detail: '正於後台建立指定配送 App 帳戶' },
   { status: 'completed', title: '帳號已開通', detail: '可複製登入帳號與密碼開始使用' },
 ];
 
@@ -52,6 +53,7 @@ export default function StatusTracker({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const showThirdApp = isAppVisibleToDrivers(thirdAppConfig);
   const safeSecondAppUrl = getSafeHttpUrl(secondAppConfig.downloadUrl);
   const safeThirdAppUrl = getSafeHttpUrl(thirdAppConfig.downloadUrl);
 
@@ -120,7 +122,7 @@ export default function StatusTracker({
           請輸入完整的案件編號、車牌號碼、聯絡電話或拼多多 UID，即時查看審核狀態與
           {[
             secondAppConfig.enabled ? secondAppConfig.name : '',
-            thirdAppConfig.enabled ? thirdAppConfig.name : '',
+            showThirdApp ? thirdAppConfig.name : '',
           ]
             .filter(Boolean)
             .join('／') || '配送 App'}
@@ -342,7 +344,7 @@ export default function StatusTracker({
                       </div>
                     )}
 
-                    {thirdAppConfig.enabled && (
+                    {showThirdApp && (
                       <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-sm font-bold text-[#166534]">
