@@ -66,6 +66,9 @@ export function buildDriverSubmissionSummary(
     ...(app.settlementMethod === 'bank_transfer' && app.bankName
       ? [`過帳銀行：${app.bankName}（${app.bankAccountName || ''}）`]
       : []),
+    ...(app.settlementMethod === 'bank_transfer'
+      ? [`銀行咭相片：${app.hasBankCardPhoto ? '已上傳' : '未上傳'}`]
+      : []),
     ...(app.idNumber ? [`身份證號碼：${app.idNumber}`] : []),
     `身份證相片：${app.hasIdPhoto ? '已上傳' : '未上傳'}`,
     `拼多多商家版 UID：${app.pddUid}`,
@@ -136,6 +139,7 @@ const EXPORT_HEADERS = [
   '銀行名稱',
   '戶口名稱',
   '戶口號碼',
+  '銀行咭相片',
   '身份證號碼',
   '身份證相片',
   '拼多多UID',
@@ -175,6 +179,11 @@ function buildExportRows(apps: DriverApplication[]): string[][] {
       app.bankName ?? '',
       app.bankAccountName ?? '',
       app.bankAccountNumber ?? '',
+      app.settlementMethod === 'bank_transfer'
+        ? app.hasBankCardPhoto
+          ? '已上傳'
+          : '未上傳'
+        : '',
       app.idNumber ?? '',
       app.hasIdPhoto ? '已上傳' : '未上傳',
       app.pddUid,

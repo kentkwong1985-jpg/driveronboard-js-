@@ -19,7 +19,12 @@ const MIN_PASSWORD_LENGTH = 6;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const DB_FILE_PATH = path.resolve(DATA_DIR, 'store.json');
 const ID_PHOTOS_DIR = path.resolve(DATA_DIR, 'id_photos');
-if (!DB_FILE_PATH.startsWith(DATA_DIR + path.sep) || !ID_PHOTOS_DIR.startsWith(DATA_DIR + path.sep)) {
+const BANK_CARD_PHOTOS_DIR = path.resolve(DATA_DIR, 'bank_card_photos');
+if (
+  !DB_FILE_PATH.startsWith(DATA_DIR + path.sep) ||
+  !ID_PHOTOS_DIR.startsWith(DATA_DIR + path.sep) ||
+  !BANK_CARD_PHOTOS_DIR.startsWith(DATA_DIR + path.sep)
+) {
   throw new Error('Invalid DATA_DIR path configuration.');
 }
 
@@ -78,6 +83,7 @@ interface DriverApplication {
   bankName?: string;
   bankAccountName?: string;
   bankAccountNumber?: string;
+  bankCardPhotoFileName?: string;
   idNumber?: string;
   idPhotoFileName?: string;
   familiarDistricts?: string[];
@@ -276,20 +282,22 @@ function maskBankNumber(accountNumber?: string): string {
 }
 
 function sanitizePublicApplication(app: DriverApplication) {
-  const { idPhotoFileName, ...rest } = app;
+  const { idPhotoFileName, bankCardPhotoFileName, ...rest } = app;
   return {
     ...rest,
     idNumber: maskIdNumber(app.idNumber),
     bankAccountNumber: maskBankNumber(app.bankAccountNumber),
     hasIdPhoto: Boolean(idPhotoFileName),
+    hasBankCardPhoto: Boolean(bankCardPhotoFileName),
   };
 }
 
 function sanitizeAdminApplication(app: DriverApplication) {
-  const { idPhotoFileName, ...rest } = app;
+  const { idPhotoFileName, bankCardPhotoFileName, ...rest } = app;
   return {
     ...rest,
     hasIdPhoto: Boolean(idPhotoFileName),
+    hasBankCardPhoto: Boolean(bankCardPhotoFileName),
   };
 }
 
@@ -338,25 +346,57 @@ function validateAndDecodeIdPhoto(dataUrl: unknown): { buffer: Buffer; ext: 'jpg
   return null;
 }
 
-async function saveIdPhotoFile(buffer: Buffer, ext: 'jpg' | 'png' | 'webp'): Promise<string> {
-  await fsp.mkdir(ID_PHOTOS_DIR, { recursive: true });
+async function savePrivatePhotoFile(
+  dir: string,
+  buffer: Buffer,
+  ext: 'jpg' | 'png' | 'webp'
+): Promise<string> {
+  await fsp.mkdir(dir, { recursive: true });
   const fileName = `${crypto.randomUUID()}.${ext}`;
-  const targetPath = path.resolve(ID_PHOTOS_DIR, fileName);
-  if (!targetPath.startsWith(ID_PHOTOS_DIR + path.sep)) {
-    throw new Error('Invalid ID photo path.');
+  const targetPath = path.resolve(dir, fileName);
+  if (!targetPath.startsWith(dir + path.sep)) {
+    throw new Error('Invalid private photo path.');
   }
   await fsp.writeFile(targetPath, buffer, { mode: 0o600 });
   return fileName;
 }
 
-async function deleteIdPhotoFile(fileName?: string): Promise<void> {
+async function deletePrivatePhotoFile(dir: string, fileName?: string): Promise<void> {
   if (!fileName || path.basename(fileName) !== fileName) return;
-  const targetPath = path.resolve(ID_PHOTOS_DIR, fileName);
-  if (!targetPath.startsWith(ID_PHOTOS_DIR + path.sep)) return;
+  const targetPath = path.resolve(dir, fileName);
+  if (!targetPath.startsWith(dir + path.sep)) return;
   try {
     await fsp.unlink(targetPath);
   } catch {
     // ignore missing file
+  }
+}
+
+async function sendPrivatePhoto(
+  res: Response,
+  dir: string,
+  fileName: string | undefined,
+  notFoundMessage: string
+): Promise<void> {
+  if (!fileName || path.basename(fileName) !== fileName) {
+    res.status(404).json({ error: notFoundMessage });
+    return;
+  }
+  const photoPath = path.resolve(dir, fileName);
+  if (!photoPath.startsWith(dir + path.sep)) {
+    res.status(400).json({ error: '檔案路徑不合法。' });
+    return;
+  }
+  const ext = path.extname(fileName).slice(1).toLowerCase();
+  const mimeType = IMAGE_MIME_BY_EXT[ext] || 'application/octet-stream';
+  try {
+    const data = await fsp.readFile(photoPath);
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(data);
+  } catch {
+    res.status(404).json({ error: notFoundMessage });
   }
 }
 
@@ -499,7 +539,7 @@ async function startServer() {
   await ensureStoreLoaded();
 
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -618,6 +658,17 @@ async function startServer() {
       return;
     }
 
+    let decodedBankCardPhoto: { buffer: Buffer; ext: 'jpg' | 'png' | 'webp' } | null = null;
+    if (affiliationType === 'personal' && settlementMethod === 'bank_transfer') {
+      decodedBankCardPhoto = validateAndDecodeIdPhoto(body.bankCardPhotoDataUrl);
+      if (!decodedBankCardPhoto) {
+        res.status(400).json({
+          error: '選擇銀行過帳時，請上傳有效的銀行咭相片（JPG、PNG 或 WebP），檔案大小必須在 1 MB 以內。',
+        });
+        return;
+      }
+    }
+
     const decodedPhoto = validateAndDecodeIdPhoto(body.idPhotoDataUrl);
     if (!decodedPhoto) {
       res.status(400).json({
@@ -626,7 +677,24 @@ async function startServer() {
       return;
     }
 
-    const savedPhotoFileName = await saveIdPhotoFile(decodedPhoto.buffer, decodedPhoto.ext);
+    const savedPhotoFileName = await savePrivatePhotoFile(
+      ID_PHOTOS_DIR,
+      decodedPhoto.buffer,
+      decodedPhoto.ext
+    );
+    let savedBankCardFileName: string | undefined;
+    if (decodedBankCardPhoto) {
+      try {
+        savedBankCardFileName = await savePrivatePhotoFile(
+          BANK_CARD_PHOTOS_DIR,
+          decodedBankCardPhoto.buffer,
+          decodedBankCardPhoto.ext
+        );
+      } catch (err) {
+        await deletePrivatePhotoFile(ID_PHOTOS_DIR, savedPhotoFileName);
+        throw err;
+      }
+    }
 
     const now = new Date().toISOString();
     const newApp: DriverApplication = {
@@ -643,6 +711,7 @@ async function startServer() {
       bankName,
       bankAccountName,
       bankAccountNumber,
+      ...(savedBankCardFileName ? { bankCardPhotoFileName: savedBankCardFileName } : {}),
       idNumber,
       idPhotoFileName: savedPhotoFileName,
       familiarDistricts,
@@ -664,7 +733,8 @@ async function startServer() {
       store.applications.unshift(newApp);
       await persistStoreAtomic(store);
     } catch (err) {
-      await deleteIdPhotoFile(savedPhotoFileName);
+      await deletePrivatePhotoFile(ID_PHOTOS_DIR, savedPhotoFileName);
+      await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, savedBankCardFileName);
       throw err;
     }
 
@@ -846,28 +916,218 @@ async function startServer() {
     const id = sanitizeText(req.params.id, 64);
     const store = await ensureStoreLoaded();
     const found = store.applications.find((a) => a.id === id);
-    if (!found || !found.idPhotoFileName || path.basename(found.idPhotoFileName) !== found.idPhotoFileName) {
-      res.status(404).json({ error: '找不到此案件的身份證相片。' });
+    await sendPrivatePhoto(
+      res,
+      ID_PHOTOS_DIR,
+      found?.idPhotoFileName,
+      '找不到此案件的身份證相片。'
+    );
+  });
+
+  app.get('/api/admin/applications/:id/bank-card-photo', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const found = store.applications.find((a) => a.id === id);
+    await sendPrivatePhoto(
+      res,
+      BANK_CARD_PHOTOS_DIR,
+      found?.bankCardPhotoFileName,
+      '找不到此案件的銀行咭相片。'
+    );
+  });
+
+  app.put('/api/admin/applications/:id/profile', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.applications.findIndex((a) => a.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的司機案件。' });
       return;
     }
 
-    const photoPath = path.resolve(ID_PHOTOS_DIR, found.idPhotoFileName);
-    if (!photoPath.startsWith(ID_PHOTOS_DIR + path.sep)) {
-      res.status(400).json({ error: '檔案路徑不合法。' });
+    const existing = store.applications[idx];
+    const body = req.body ?? {};
+
+    const driverName = sanitizeText(body.driverName, 80);
+    const phone = sanitizeText(body.phone, 32);
+    const secondaryPhone = sanitizeText(body.secondaryPhone, 32);
+    const licensePlate = sanitizeText(body.licensePlate, 32).toUpperCase();
+    const affiliationTypeRaw =
+      typeof body.affiliationType === 'string'
+        ? body.affiliationType
+        : existing.affiliationType ?? (existing.fleetName === '個人' ? 'personal' : 'fleet');
+    const affiliationType = VALID_AFFILIATION_TYPES.has(affiliationTypeRaw)
+      ? (affiliationTypeRaw as 'personal' | 'fleet')
+      : 'personal';
+    const rawFleetName = sanitizeText(body.fleetName, 80);
+    const fleetName = affiliationType === 'personal' ? '個人' : rawFleetName;
+
+    const settlementRaw =
+      typeof body.settlementMethod === 'string'
+        ? body.settlementMethod
+        : affiliationType === 'fleet'
+          ? 'fleet_managed'
+          : '';
+    const settlementMethod =
+      affiliationType === 'fleet'
+        ? 'fleet_managed'
+        : VALID_SETTLEMENT_METHODS.has(settlementRaw) && settlementRaw !== 'fleet_managed'
+          ? (settlementRaw as 'cheque' | 'bank_transfer')
+          : null;
+
+    const isBankTransfer = affiliationType === 'personal' && settlementMethod === 'bank_transfer';
+    const bankName = isBankTransfer ? sanitizeText(body.bankName, 80) : '';
+    const bankAccountName = isBankTransfer ? sanitizeText(body.bankAccountName, 100) : '';
+    const bankAccountNumber = isBankTransfer ? sanitizeText(body.bankAccountNumber, 64) : '';
+
+    const idNumber = sanitizeText(body.idNumber, 32).toUpperCase();
+    const familiarDistricts = Array.isArray(body.familiarDistricts)
+      ? sanitizeDistrictList(body.familiarDistricts)
+      : existing.familiarDistricts ?? [];
+    const vehicleType = typeof body.vehicleType === 'string' ? body.vehicleType : '';
+    const pddUid = sanitizeText(body.pddUid, 32).replace(/\D+/g, '');
+    const emailOrPhoneConfirmed =
+      typeof body.emailOrPhoneConfirmed === 'boolean'
+        ? body.emailOrPhoneConfirmed
+        : existing.emailOrPhoneConfirmed;
+    const hkzmAppDownloadedConfirmed =
+      typeof body.hkzmAppDownloadedConfirmed === 'boolean'
+        ? body.hkzmAppDownloadedConfirmed
+        : existing.hkzmAppDownloadedConfirmed;
+    const thirdAppConfirmed =
+      typeof body.thirdAppConfirmed === 'boolean'
+        ? body.thirdAppConfirmed
+        : existing.thirdAppConfirmed;
+
+    if (!driverName || !phone || phone.replace(/\D+/g, '').length < 8 || !licensePlate) {
+      res.status(400).json({ error: '請完整填寫司機姓名、主要聯絡號碼與車牌號碼。' });
+      return;
+    }
+    if (secondaryPhone && secondaryPhone.replace(/\D+/g, '').length < 8) {
+      res.status(400).json({ error: '副聯絡號碼格式不正確，若不填寫請留空。' });
+      return;
+    }
+    if (affiliationType === 'fleet' && !fleetName) {
+      res.status(400).json({ error: '選擇「車隊」時請輸入所屬車隊名稱。' });
+      return;
+    }
+    if (!settlementMethod) {
+      res.status(400).json({ error: '請選擇服務費結算方式（現金票或銀行過帳）。' });
+      return;
+    }
+    if (isBankTransfer && (!bankName || !bankAccountName || !bankAccountNumber)) {
+      res.status(400).json({ error: '選擇銀行過帳時，請完整填寫銀行名稱、戶口名稱與戶口號碼。' });
+      return;
+    }
+    if (idNumber && idNumber.replace(/[^A-Z0-9]/g, '').length < 6) {
+      res.status(400).json({ error: '身份證號碼格式不正確。' });
+      return;
+    }
+    if (!VALID_VEHICLE_TYPES.has(vehicleType)) {
+      res.status(400).json({ error: '車輛類型不正確。' });
+      return;
+    }
+    if (!pddUid || pddUid.length < 5) {
+      res.status(400).json({ error: '請輸入正確的拼多多商家版純數字帳戶 UID。' });
       return;
     }
 
-    const ext = path.extname(found.idPhotoFileName).slice(1).toLowerCase();
-    const mimeType = IMAGE_MIME_BY_EXT[ext] || 'application/octet-stream';
+    let nextIdPhotoFileName = existing.idPhotoFileName;
+    let newlySavedIdPhoto: string | undefined;
+    let obsoleteIdPhoto: string | undefined;
+    if (typeof body.idPhotoDataUrl === 'string' && body.idPhotoDataUrl.trim()) {
+      const decoded = validateAndDecodeIdPhoto(body.idPhotoDataUrl);
+      if (!decoded) {
+        res.status(400).json({
+          error: '身份證相片必須為有效的 JPG、PNG 或 WebP，檔案大小在 1 MB 以內。',
+        });
+        return;
+      }
+      newlySavedIdPhoto = await savePrivatePhotoFile(ID_PHOTOS_DIR, decoded.buffer, decoded.ext);
+      obsoleteIdPhoto = existing.idPhotoFileName;
+      nextIdPhotoFileName = newlySavedIdPhoto;
+    } else if (body.removeIdPhoto === true) {
+      obsoleteIdPhoto = existing.idPhotoFileName;
+      nextIdPhotoFileName = undefined;
+    }
+
+    let nextBankCardPhotoFileName = existing.bankCardPhotoFileName;
+    let newlySavedBankCardPhoto: string | undefined;
+    let obsoleteBankCardPhoto: string | undefined;
+    if (!isBankTransfer) {
+      if (existing.bankCardPhotoFileName) {
+        obsoleteBankCardPhoto = existing.bankCardPhotoFileName;
+      }
+      nextBankCardPhotoFileName = undefined;
+    } else if (typeof body.bankCardPhotoDataUrl === 'string' && body.bankCardPhotoDataUrl.trim()) {
+      const decoded = validateAndDecodeIdPhoto(body.bankCardPhotoDataUrl);
+      if (!decoded) {
+        if (newlySavedIdPhoto) {
+          await deletePrivatePhotoFile(ID_PHOTOS_DIR, newlySavedIdPhoto);
+        }
+        res.status(400).json({
+          error: '銀行咭相片必須為有效的 JPG、PNG 或 WebP，檔案大小在 1 MB 以內。',
+        });
+        return;
+      }
+      newlySavedBankCardPhoto = await savePrivatePhotoFile(
+        BANK_CARD_PHOTOS_DIR,
+        decoded.buffer,
+        decoded.ext
+      );
+      obsoleteBankCardPhoto = existing.bankCardPhotoFileName;
+      nextBankCardPhotoFileName = newlySavedBankCardPhoto;
+    } else if (body.removeBankCardPhoto === true) {
+      obsoleteBankCardPhoto = existing.bankCardPhotoFileName;
+      nextBankCardPhotoFileName = undefined;
+    }
+
+    const updated: DriverApplication = {
+      ...existing,
+      driverName,
+      phone,
+      secondaryPhone,
+      licensePlate,
+      affiliationType,
+      fleetName,
+      settlementMethod,
+      bankName,
+      bankAccountName,
+      bankAccountNumber,
+      bankCardPhotoFileName: nextBankCardPhotoFileName,
+      idNumber,
+      idPhotoFileName: nextIdPhotoFileName,
+      familiarDistricts,
+      vehicleType: vehicleType as DriverApplication['vehicleType'],
+      emailOrPhoneConfirmed,
+      pddUid,
+      hkzmAppDownloadedConfirmed,
+      thirdAppConfirmed,
+      updatedAt: new Date().toISOString(),
+    };
+
     try {
-      const data = await fsp.readFile(photoPath);
-      res.setHeader('Content-Type', mimeType);
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(data);
-    } catch {
-      res.status(404).json({ error: '找不到對應的身份證相片檔案。' });
+      store.applications[idx] = updated;
+      await persistStoreAtomic(store);
+    } catch (err) {
+      store.applications[idx] = existing;
+      if (newlySavedIdPhoto) {
+        await deletePrivatePhotoFile(ID_PHOTOS_DIR, newlySavedIdPhoto);
+      }
+      if (newlySavedBankCardPhoto) {
+        await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, newlySavedBankCardPhoto);
+      }
+      throw err;
     }
+
+    if (obsoleteIdPhoto) {
+      await deletePrivatePhotoFile(ID_PHOTOS_DIR, obsoleteIdPhoto);
+    }
+    if (obsoleteBankCardPhoto) {
+      await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, obsoleteBankCardPhoto);
+    }
+
+    res.json({ application: sanitizeAdminApplication(updated) });
   });
 
   app.patch('/api/admin/applications/:id', requireAdminAuth, async (req, res) => {
@@ -918,7 +1178,8 @@ async function startServer() {
     }
     store.applications = store.applications.filter((a) => a.id !== id);
     await persistStoreAtomic(store);
-    await deleteIdPhotoFile(target.idPhotoFileName);
+    await deletePrivatePhotoFile(ID_PHOTOS_DIR, target.idPhotoFileName);
+    await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, target.bankCardPhotoFileName);
     res.json({ ok: true });
   });
 

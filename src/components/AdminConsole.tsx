@@ -7,6 +7,7 @@ import {
   KeyRound,
   LogOut,
   MapPin,
+  Pencil,
   RefreshCw,
   Search,
   Settings2,
@@ -30,11 +31,13 @@ import {
   STATUS_LABELS,
   STATUS_ORDER,
   ThirdAppConfig,
+  UpdateDriverProfilePayload,
   VEHICLE_TYPES,
   VehicleType,
 } from '../types/onboarding';
 import AdminAuthGate from './AdminAuthGate';
 import DistrictMultiSelect from './DistrictMultiSelect';
+import EditDriverProfileModal from './EditDriverProfileModal';
 
 interface AdminConsoleProps {
   secondAppConfig: SecondAppConfig;
@@ -101,7 +104,15 @@ export default function AdminConsole({
   const [idPhotoUrl, setIdPhotoUrl] = useState<string | null>(null);
   const [loadingIdPhoto, setLoadingIdPhoto] = useState(false);
   const [idPhotoError, setIdPhotoError] = useState('');
-  const [zoomedIdPhoto, setZoomedIdPhoto] = useState(false);
+
+  const [bankCardPhotoUrl, setBankCardPhotoUrl] = useState<string | null>(null);
+  const [loadingBankCardPhoto, setLoadingBankCardPhoto] = useState(false);
+  const [bankCardPhotoError, setBankCardPhotoError] = useState('');
+
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [zoomedPhoto, setZoomedPhoto] = useState<{ src: string; title: string } | null>(null);
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const fetchAuthStatus = useCallback(async () => {
     setAuthStatus((prev) => ({ ...prev, loading: true }));
@@ -197,7 +208,7 @@ export default function AdminConsole({
   }, [selectedApp]);
 
   useEffect(() => {
-    setZoomedIdPhoto(false);
+    setZoomedPhoto(null);
     setIdPhotoError('');
     if (!selectedApp || !selectedApp.hasIdPhoto || !adminToken) {
       setIdPhotoUrl(null);
@@ -240,7 +251,64 @@ export default function AdminConsole({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [selectedApp, adminToken, onSetAdminToken]);
+  }, [selectedApp?.id, selectedApp?.hasIdPhoto, photoVersion, adminToken, onSetAdminToken]);
+
+  useEffect(() => {
+    setBankCardPhotoError('');
+    if (
+      !selectedApp ||
+      !selectedApp.hasBankCardPhoto ||
+      selectedApp.settlementMethod !== 'bank_transfer' ||
+      !adminToken
+    ) {
+      setBankCardPhotoUrl(null);
+      setLoadingBankCardPhoto(false);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoadingBankCardPhoto(true);
+    setBankCardPhotoUrl(null);
+
+    fetch(`/api/admin/applications/${encodeURIComponent(selectedApp.id)}/bank-card-photo`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          onSetAdminToken(null);
+          throw new Error('登入已過期，請重新登入。');
+        }
+        if (!res.ok) {
+          throw new Error('無法讀取銀行咭相片。');
+        }
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setBankCardPhotoUrl(objectUrl);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setBankCardPhotoError(err instanceof Error ? err.message : '無法讀取銀行咭相片。');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBankCardPhoto(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [
+    selectedApp?.id,
+    selectedApp?.hasBankCardPhoto,
+    selectedApp?.settlementMethod,
+    photoVersion,
+    adminToken,
+    onSetAdminToken,
+  ]);
 
   const metrics = useMemo(() => {
     return {
@@ -362,6 +430,53 @@ export default function AdminConsole({
       onNotify('無法連線至伺服器，請稍後再試。', 'error');
     } finally {
       setSavingCase(false);
+    }
+  };
+
+  const handleSaveDriverProfile = async (payloadData: UpdateDriverProfilePayload) => {
+    if (!selectedApp || !adminToken) return;
+    setSavingProfile(true);
+    try {
+      const res = await fetch(
+        `/api/admin/applications/${encodeURIComponent(selectedApp.id)}/profile`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify(payloadData),
+        }
+      );
+      const payload = (await res.json()) as {
+        application?: DriverApplication;
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.application) {
+        onNotify(payload.error || '儲存司機資料失敗。', 'error');
+        return;
+      }
+      const saved = payload.application;
+      setApplications((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+      if (
+        payloadData.idPhotoDataUrl ||
+        payloadData.removeIdPhoto ||
+        payloadData.bankCardPhotoDataUrl ||
+        payloadData.removeBankCardPhoto
+      ) {
+        setPhotoVersion((v) => v + 1);
+      }
+      setShowEditProfile(false);
+      onNotify(`已更新並儲存 ${saved.driverName}（${saved.id}）的所有資料。`, 'success');
+    } catch {
+      onNotify('無法連線至伺服器，請稍後再試。', 'error');
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -1113,13 +1228,25 @@ export default function AdminConsole({
               ) : (
                 <div className="space-y-4">
                   <div className="border-b border-slate-100 pb-3.5">
-                    <p className="font-mono text-xs font-medium text-slate-500 tabular-nums">
-                      {selectedApp.id}
-                    </p>
-                    <h2 className="mt-0.5 text-lg font-bold text-[#0F2D59]">
-                      {selectedApp.driverName} ·{' '}
-                      <span className="font-mono tabular-nums">{selectedApp.licensePlate}</span>
-                    </h2>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-medium text-slate-500 tabular-nums">
+                          {selectedApp.id}
+                        </p>
+                        <h2 className="mt-0.5 text-lg font-bold text-[#0F2D59]">
+                          {selectedApp.driverName} ·{' '}
+                          <span className="font-mono tabular-nums">{selectedApp.licensePlate}</span>
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowEditProfile(true)}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#0057C2] bg-[#EFF6FF] px-2.5 text-xs font-semibold text-[#0057C2] hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        修改資料
+                      </button>
+                    </div>
                     <p className="mt-0.5 text-xs text-slate-600">
                       {selectedApp.affiliationType
                         ? `${AFFILIATION_LABELS[selectedApp.affiliationType]}${
@@ -1156,23 +1283,55 @@ export default function AdminConsole({
                       </span>
                     </div>
                     {selectedApp.settlementMethod === 'bank_transfer' && (
-                      <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">銀行名稱</span>
-                          <span className="font-medium text-slate-900">{selectedApp.bankName || '—'}</span>
+                      <div className="mt-1.5 space-y-2 border-t border-slate-200 pt-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">銀行名稱</span>
+                            <span className="font-medium text-slate-900">{selectedApp.bankName || '—'}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">戶口名稱</span>
+                            <span className="font-medium text-slate-900">
+                              {selectedApp.bankAccountName || '—'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">戶口號碼</span>
+                            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                              {selectedApp.bankAccountNumber || '—'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">戶口名稱</span>
-                          <span className="font-medium text-slate-900">
-                            {selectedApp.bankAccountName || '—'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">戶口號碼</span>
-                          <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                            {selectedApp.bankAccountNumber || '—'}
-                          </span>
-                        </div>
+
+                        {selectedApp.hasBankCardPhoto ? (
+                          loadingBankCardPhoto ? (
+                            <p className="text-xs text-slate-500">正在安全載入銀行咭相片…</p>
+                          ) : bankCardPhotoError ? (
+                            <p className="text-xs text-[#C2410C]">{bankCardPhotoError}</p>
+                          ) : bankCardPhotoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setZoomedPhoto({
+                                  src: bankCardPhotoUrl,
+                                  title: `${selectedApp.driverName} · 銀行咭相片（${selectedApp.bankName || ''} ${selectedApp.bankAccountNumber || ''}）`,
+                                })
+                              }
+                              className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-white hover:border-[#0057C2] cursor-zoom-in"
+                            >
+                              <img
+                                src={bankCardPhotoUrl}
+                                alt={`${selectedApp.driverName} 的銀行咭相片`}
+                                className="h-32 w-full object-contain bg-white"
+                              />
+                              <span className="block border-t border-slate-100 py-1 text-[11px] font-medium text-[#0057C2]">
+                                銀行咭相片 · 點擊放大檢視
+                              </span>
+                            </button>
+                          ) : null
+                        ) : (
+                          <p className="text-xs text-slate-400">未上傳銀行咭相片</p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1213,7 +1372,12 @@ export default function AdminConsole({
                       ) : idPhotoUrl ? (
                         <button
                           type="button"
-                          onClick={() => setZoomedIdPhoto(true)}
+                          onClick={() =>
+                            setZoomedPhoto({
+                              src: idPhotoUrl,
+                              title: `${selectedApp.driverName} · 身份證相片（${selectedApp.idNumber || '未填寫'}）`,
+                            })
+                          }
                           className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-white hover:border-[#0057C2] cursor-zoom-in"
                         >
                           <img
@@ -1401,34 +1565,47 @@ export default function AdminConsole({
           </div>
         </>
       )}
-      {zoomedIdPhoto && idPhotoUrl && selectedApp && (
+      {showEditProfile && selectedApp && (
+        <EditDriverProfileModal
+          application={selectedApp}
+          secondAppConfig={secondAppConfig}
+          thirdAppConfig={thirdAppConfig}
+          existingIdPhotoUrl={idPhotoUrl}
+          existingBankCardPhotoUrl={bankCardPhotoUrl}
+          saving={savingProfile}
+          onClose={() => setShowEditProfile(false)}
+          onSave={handleSaveDriverProfile}
+          onNotify={onNotify}
+        />
+      )}
+
+      {zoomedPhoto && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`${selectedApp.driverName} 身份證相片`}
+          aria-label={zoomedPhoto.title}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
-          onClick={() => setZoomedIdPhoto(false)}
+          onClick={() => setZoomedPhoto(null)}
         >
           <div
             className="max-h-[92vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white p-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-[#0F2D59]">
-                {selectedApp.driverName} · 身份證相片（
-                <span className="font-mono tabular-nums">{selectedApp.idNumber || '未填寫'}</span>）
+              <span className="truncate text-sm font-semibold text-[#0F2D59]">
+                {zoomedPhoto.title}
               </span>
               <button
                 type="button"
-                onClick={() => setZoomedIdPhoto(false)}
+                onClick={() => setZoomedPhoto(null)}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
               >
                 關閉
               </button>
             </div>
             <img
-              src={idPhotoUrl}
-              alt={`${selectedApp.driverName} 的身份證相片`}
+              src={zoomedPhoto.src}
+              alt={zoomedPhoto.title}
               className="mx-auto max-h-[78vh] w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
             />
           </div>

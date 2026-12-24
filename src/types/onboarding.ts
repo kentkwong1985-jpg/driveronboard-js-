@@ -104,6 +104,7 @@ export interface DriverApplication {
   bankName?: string;
   bankAccountName?: string;
   bankAccountNumber?: string;
+  hasBankCardPhoto?: boolean;
   idNumber?: string;
   hasIdPhoto?: boolean;
   familiarDistricts?: string[];
@@ -132,6 +133,7 @@ export interface SubmitApplicationPayload {
   bankName: string;
   bankAccountName: string;
   bankAccountNumber: string;
+  bankCardPhotoDataUrl?: string;
   idNumber: string;
   idPhotoDataUrl: string;
   familiarDistricts: string[];
@@ -140,6 +142,30 @@ export interface SubmitApplicationPayload {
   pddUid: string;
   hkzmAppDownloadedConfirmed: boolean;
   thirdAppConfirmed: boolean;
+}
+
+export interface UpdateDriverProfilePayload {
+  driverName: string;
+  phone: string;
+  secondaryPhone: string;
+  licensePlate: string;
+  affiliationType: AffiliationType;
+  fleetName: string;
+  settlementMethod: SettlementMethod;
+  bankName: string;
+  bankAccountName: string;
+  bankAccountNumber: string;
+  idNumber: string;
+  familiarDistricts: string[];
+  vehicleType: VehicleType;
+  emailOrPhoneConfirmed: boolean;
+  pddUid: string;
+  hkzmAppDownloadedConfirmed: boolean;
+  thirdAppConfirmed: boolean;
+  idPhotoDataUrl?: string;
+  removeIdPhoto?: boolean;
+  bankCardPhotoDataUrl?: string;
+  removeBankCardPhoto?: boolean;
 }
 
 export interface ManagedAppConfig {

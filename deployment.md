@@ -403,10 +403,10 @@ pm2 restart zhongxun-onboarding --update-env
 
 ### 6.1 司機入職資料備份
 
-系統已將所有司機入職案件與 App 下載設定保存在 **`/var/www/zhongxun-onboarding/data/store.json`**，並將壓縮後的司機身份證相片（1 MB 內）私人保存於 **`/var/www/zhongxun-onboarding/data/id_photos/`**（不對外直接公開，僅限專員登入後透過驗證介面檢視）：
-1. 下方 `zhongxun-backup.sh` 會自動把整個 `data/` 目錄（包含 `store.json` 與 `id_photos/`）一併打包備份，無需額外設定資料庫。
-2. 建議專員仍可**定期**登入「專員後台 → 申請案件 → 匯出 CSV」留存文字報表備查，方便 Excel 檢視與對帳（注意：CSV 不包含證件相片，相片需以 `data/id_photos/` 備份為準）。
-3. **更新注意事項**：若透過 ZIP 覆蓋更新程式碼，切勿刪除或覆蓋伺服器原有的 `data/` 目錄（含 `store.json` 與 `id_photos/`）。
+系統已將所有司機入職案件與 App 下載設定保存在 **`/var/www/zhongxun-onboarding/data/store.json`**，並將壓縮後的司機身份證相片與銀行咭相片（各 1 MB 內）分別私人保存於 **`/var/www/zhongxun-onboarding/data/id_photos/`** 與 **`/var/www/zhongxun-onboarding/data/bank_card_photos/`**（不對外直接公開，僅限專員登入後透過驗證介面檢視）：
+1. 下方 `zhongxun-backup.sh` 會自動把整個 `data/` 目錄（包含 `store.json`、`id_photos/` 與 `bank_card_photos/`）一併打包備份，無需額外設定資料庫。
+2. 建議專員仍可**定期**登入「專員後台 → 申請案件 → 匯出 CSV / Excel」留存文字報表備查，方便檢視與對帳（注意：CSV／Excel 不包含證件與銀行咭相片，相片需以 `data/` 目錄備份為準）。
+3. **更新注意事項**：若透過 ZIP 覆蓋更新程式碼，切勿刪除或覆蓋伺服器原有的 `data/` 目錄（含 `store.json`、`id_photos/` 與 `bank_card_photos/`）。
 
 ### 6.2 伺服器自動化每日備份腳本（`backup.sh`）
 

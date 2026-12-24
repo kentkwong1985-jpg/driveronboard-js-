@@ -97,6 +97,9 @@ export default function DriverWizard({
   const [bankName, setBankName] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankCardPhoto, setBankCardPhoto] = useState<CompressedImageResult | null>(null);
+  const [compressingBankPhoto, setCompressingBankPhoto] = useState(false);
+  const bankCardInputRef = useRef<HTMLInputElement | null>(null);
   const [idNumber, setIdNumber] = useState('');
   const [idPhoto, setIdPhoto] = useState<CompressedImageResult | null>(null);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
@@ -154,6 +157,25 @@ export default function DriverWizard({
     }
   };
 
+  const handleBankCardPhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingBankPhoto(true);
+    setStep3Errors((prev) => ({ ...prev, bankCardPhoto: '' }));
+    try {
+      const compressed = await compressImageToUnder1Mb(file);
+      setBankCardPhoto(compressed);
+      onNotify(`銀行咭相片已自動壓縮至 ${formatFileSize(compressed.compressedBytes)}`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '處理相片失敗，請重新選擇圖片。';
+      setStep3Errors((prev) => ({ ...prev, bankCardPhoto: msg }));
+      onNotify(msg, 'error');
+    } finally {
+      setCompressingBankPhoto(false);
+      if (bankCardInputRef.current) bankCardInputRef.current.value = '';
+    }
+  };
+
   const handleStep1Next = () => {
     if (!emailOrPhoneConfirmed) {
       setStep1Error('請先勾選確認您使用的電郵／電話號碼以往未曾註冊過拼多多商家版。');
@@ -197,6 +219,9 @@ export default function DriverWizard({
         if (!bankName.trim()) errors.bankName = '請輸入銀行名稱。';
         if (!bankAccountName.trim()) errors.bankAccountName = '請輸入戶口名稱（收款人姓名）。';
         if (!bankAccountNumber.trim()) errors.bankAccountNumber = '請輸入戶口號碼。';
+        if (!bankCardPhoto) {
+          errors.bankCardPhoto = '請上傳銀行咭相片作核對之用（自動壓縮至 1 MB 以內）。';
+        }
       }
     }
     if (!idNumber.trim() || idNumber.trim().replace(/[^A-Za-z0-9]/g, '').length < 6) {
@@ -245,6 +270,10 @@ export default function DriverWizard({
           affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
             ? bankAccountNumber.trim()
             : '',
+        bankCardPhotoDataUrl:
+          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer' && bankCardPhoto
+            ? bankCardPhoto.dataUrl
+            : undefined,
         idNumber: idNumber.trim().toUpperCase(),
         idPhotoDataUrl: idPhoto.dataUrl,
         familiarDistricts,
@@ -282,6 +311,7 @@ export default function DriverWizard({
     setBankName('');
     setBankAccountName('');
     setBankAccountNumber('');
+    setBankCardPhoto(null);
     setIdNumber('');
     setIdPhoto(null);
     setVehicleType('Van');
@@ -1190,6 +1220,84 @@ export default function DriverWizard({
                               </p>
                             )}
                           </div>
+
+                          <div className="sm:col-span-2">
+                            <p className="text-xs font-semibold text-slate-900">
+                              銀行咭相片（作核對戶口之用，自動壓縮至 1 MB 內） *
+                            </p>
+                            <input
+                              ref={bankCardInputRef}
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleBankCardPhotoChange(e)}
+                              className="sr-only"
+                              id="bank-card-photo-input"
+                            />
+
+                            {!bankCardPhoto ? (
+                              <label
+                                htmlFor="bank-card-photo-input"
+                                className="mt-1.5 flex min-h-[112px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-4 py-5 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
+                              >
+                                <Upload className="h-5 w-5 text-[#0057C2]" />
+                                <span className="mt-2 text-sm font-semibold text-slate-900">
+                                  {compressingBankPhoto
+                                    ? '正在壓縮相片…'
+                                    : '點擊拍攝或選擇銀行咭相片'}
+                                </span>
+                                <span className="mt-1 text-xs text-slate-500">
+                                  請清楚拍出銀行名稱、姓名及戶口號碼，系統自動壓縮至 1 MB 以內
+                                </span>
+                              </label>
+                            ) : (
+                              <div className="mt-1.5 rounded-xl border border-slate-200 bg-white p-3.5">
+                                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                                  <img
+                                    src={bankCardPhoto.dataUrl}
+                                    alt="已上傳的銀行咭相片預覽"
+                                    onClick={() =>
+                                      setZoomedImg({
+                                        src: bankCardPhoto.dataUrl,
+                                        title: '銀行咭相片預覽',
+                                      })
+                                    }
+                                    className="h-24 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-slate-50 object-contain sm:w-40"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <p className="text-sm font-semibold text-[#15803D]">
+                                      銀行咭相片已準備就緒（1 MB 內）
+                                    </p>
+                                    <p className="font-mono text-xs text-slate-600 tabular-nums">
+                                      原始 {formatFileSize(bankCardPhoto.originalBytes)} → 上傳{' '}
+                                      {formatFileSize(bankCardPhoto.compressedBytes)}
+                                    </p>
+                                    <div className="flex flex-wrap gap-2 pt-1.5">
+                                      <label
+                                        htmlFor="bank-card-photo-input"
+                                        className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                      >
+                                        重新選擇
+                                      </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => setBankCardPhoto(null)}
+                                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#C2410C] hover:bg-[#FFF7ED] cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        移除
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {step3Errors.bankCardPhoto && (
+                              <p className="mt-1.5 text-xs font-medium text-[#C2410C]">
+                                {step3Errors.bankCardPhoto}
+                              </p>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1366,7 +1474,7 @@ export default function DriverWizard({
                 </button>
                 <button
                   type="button"
-                  disabled={compressingPhoto}
+                  disabled={compressingPhoto || compressingBankPhoto}
                   onClick={handleStep3Next}
                   className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                 >
@@ -1465,6 +1573,30 @@ export default function DriverWizard({
                       <dt className="text-sm text-slate-500">戶口號碼</dt>
                       <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">
                         {bankAccountNumber}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                      <dt className="text-sm text-slate-500">銀行咭相片</dt>
+                      <dd className="flex items-center gap-2 text-sm font-medium text-[#15803D]">
+                        {bankCardPhoto ? (
+                          <>
+                            <span>已壓縮（{formatFileSize(bankCardPhoto.compressedBytes)}）</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setZoomedImg({
+                                  src: bankCardPhoto.dataUrl,
+                                  title: '銀行咭相片預覽',
+                                })
+                              }
+                              className="text-xs font-semibold text-[#0057C2] underline-offset-2 hover:underline cursor-pointer"
+                            >
+                              預覽
+                            </button>
+                          </>
+                        ) : (
+                          '尚未上傳'
+                        )}
                       </dd>
                     </div>
                   </>
