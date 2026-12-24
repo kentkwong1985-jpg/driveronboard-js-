@@ -61,10 +61,10 @@ interface DriverWizardProps {
 type StepNumber = 1 | 2 | 3 | 4;
 
 const STEPS: { number: StepNumber; short: string }[] = [
-  { number: 1, short: '商家版與防呆' },
-  { number: 2, short: '複製貼上 UID' },
-  { number: 3, short: '下載與開戶資料' },
-  { number: 4, short: '確認送出' },
+  { number: 1, short: '註冊商家版' },
+  { number: 2, short: '貼上 UID' },
+  { number: 3, short: '下載與資料' },
+  { number: 4, short: '核對送出' },
 ];
 
 export default function DriverWizard({
@@ -121,17 +121,17 @@ export default function DriverWizard({
   const handlePasteUid = async () => {
     const raw = await readFromClipboard();
     if (raw === null) {
-      onNotify('瀏覽器未授權直接讀取剪貼簿，請在輸入框長按並選擇「貼上」。', 'info');
+      onNotify('請在輸入框長按並選擇「貼上」。', 'info');
       return;
     }
     const digits = raw.replace(/\D+/g, '');
     if (!digits) {
-      onNotify('剪貼簿內未找到純數字 UID，請先在拼多多商家版點擊「復製」。', 'info');
+      onNotify('未偵測到純數字 UID，請先按「復製」。', 'info');
       return;
     }
     setPddUid(digits);
     setStep2Error('');
-    onNotify(`已貼上帳戶 UID：${digits}`, 'success');
+    onNotify(`已貼上 UID：${digits}`, 'success');
   };
 
   const handleCopyLink = async (label: string, url: string) => {
@@ -179,7 +179,7 @@ export default function DriverWizard({
 
   const handleStep1Next = () => {
     if (!emailOrPhoneConfirmed) {
-      setStep1Error('請先勾選確認您使用的電郵／電話號碼以往未曾註冊過拼多多商家版。');
+      setStep1Error('請先勾選確認已用新號碼註冊。');
       return;
     }
     setStep1Error('');
@@ -190,7 +190,7 @@ export default function DriverWizard({
   const handleStep2Next = () => {
     const cleanUid = pddUid.replace(/\D+/g, '');
     if (!cleanUid || cleanUid.length < 5) {
-      setStep2Error('請貼上或輸入正確的拼多多商家版純數字「帳戶UID」（至少 5 位數字）。');
+      setStep2Error('請輸入正確的純數字 UID（至少 5 位）。');
       return;
     }
     setPddUid(cleanUid);
@@ -201,41 +201,41 @@ export default function DriverWizard({
 
   const handleStep3Next = () => {
     const errors: Record<string, string> = {};
-    if (!driverName.trim()) errors.driverName = '請輸入司機姓名。';
+    if (!driverName.trim()) errors.driverName = '請輸入姓名。';
     if (!phone.trim() || phone.replace(/\D+/g, '').length < 8) {
-      errors.phone = '請輸入有效的香港或內地主要聯絡號碼。';
+      errors.phone = '請輸入有效電話號碼。';
     }
     if (secondaryPhone.trim() && secondaryPhone.replace(/\D+/g, '').length < 8) {
-      errors.secondaryPhone = '副聯絡號碼格式不正確，若不填寫請留空。';
+      errors.secondaryPhone = '格式不正確，不用請留空。';
     }
-    if (!licensePlate.trim()) errors.licensePlate = '請輸入車牌號碼（例如 VG 8821）。';
+    if (!licensePlate.trim()) errors.licensePlate = '請輸入車牌號碼。';
     if (affiliationType === 'fleet' && !fleetName.trim()) {
-      errors.fleetName = '請輸入所屬車隊名稱。';
+      errors.fleetName = '請輸入車隊名稱。';
     }
     if (affiliationType !== 'fleet') {
       if (settlementMethod !== 'cheque' && settlementMethod !== 'bank_transfer') {
-        errors.settlementMethod = '請選擇服務費結算方式（現金票或銀行過帳）。';
+        errors.settlementMethod = '請選擇結算方式。';
       }
       if (settlementMethod === 'bank_transfer') {
         if (!bankName.trim()) errors.bankName = '請輸入銀行名稱。';
-        if (!bankAccountName.trim()) errors.bankAccountName = '請輸入戶口名稱（收款人姓名）。';
+        if (!bankAccountName.trim()) errors.bankAccountName = '請輸入戶口名稱。';
         if (!bankAccountNumber.trim()) errors.bankAccountNumber = '請輸入戶口號碼。';
         if (!bankCardPhoto) {
-          errors.bankCardPhoto = '請上傳銀行咭相片作核對之用（自動壓縮至 1 MB 以內）。';
+          errors.bankCardPhoto = '請上傳銀行咭相片。';
         }
       }
     }
     if (!idNumber.trim() || idNumber.trim().replace(/[^A-Za-z0-9]/g, '').length < 6) {
-      errors.idNumber = '請輸入有效的身份證號碼。';
+      errors.idNumber = '請輸入有效身份證號碼。';
     }
     if (!idPhoto) {
-      errors.idPhoto = '請上傳身份證相片（系統會自動壓縮至 1 MB 以內）。';
+      errors.idPhoto = '請上傳身份證相片。';
     }
     if (secondAppConfig.enabled && !hkzmAppDownloadedConfirmed) {
-      errors.hkzmApp = `請勾選確認已下載並安裝「${secondAppConfig.name}」。`;
+      errors.hkzmApp = `請勾選確認已安裝「${secondAppConfig.name}」。`;
     }
     if (showThirdApp && !thirdAppConfirmed) {
-      errors.thirdApp = `請勾選確認已下載並安裝「${thirdAppConfig.name}」。`;
+      errors.thirdApp = `請勾選確認已安裝「${thirdAppConfig.name}」。`;
     }
     setStep3Errors(errors);
     if (Object.keys(errors).length > 0) return;
@@ -351,28 +351,21 @@ export default function DriverWizard({
               <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F2D59]">
                 已收到您的入職資料
               </h1>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                {COMPANY_NAME}專員核對資料後，會於後台開通
-                {[
-                  secondAppConfig.enabled ? `「${secondAppConfig.name}」` : '',
-                  showThirdApp ? `「${thirdAppConfig.name}」` : '',
-                ]
-                  .filter(Boolean)
-                  .join('及') || '指定 App '}
-                帳戶，並透過 WhatsApp 與進度查詢頁提供登入資訊。
+              <p className="mt-2 text-sm text-slate-600">
+                專員核對後會開通帳號，並透過 WhatsApp 通知。
               </p>
             </div>
           </div>
 
-          <div className="mt-8 grid gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:grid-cols-2">
+          <div className="mt-6 grid gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:grid-cols-2">
             <div>
-              <p className="text-xs font-medium text-slate-500">案件編號（查詢進度用）</p>
+              <p className="text-xs font-medium text-slate-500">案件編號</p>
               <p className="mt-1 font-mono text-xl font-semibold text-[#0F2D59] tabular-nums">
                 {submittedApp.id}
               </p>
             </div>
             <div>
-              <p className="text-xs font-medium text-slate-500">拼多多商家版帳戶 UID</p>
+              <p className="text-xs font-medium text-slate-500">拼多多 UID</p>
               <p className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums">
                 {submittedApp.pddUid}
               </p>
@@ -421,26 +414,26 @@ export default function DriverWizard({
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#EA580C]" />
               <p className="leading-relaxed">
-                請將下方摘要複製並經 WhatsApp 傳送給您的招攬專員，方便加快開戶通知。您亦可隨時以「案件編號」或「車牌」在本站查詢帳號開通狀態。
+                請複製下方摘要經 WhatsApp 傳給專員，或以編號／車牌查詢進度。
               </p>
             </div>
           </div>
 
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <button
               type="button"
               onClick={() => handleCopySummary(submittedApp)}
               className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
             >
               <ClipboardCopy className="h-4 w-4" />
-              一鍵複製 WhatsApp 摘要
+              複製 WhatsApp 摘要
             </button>
             <button
               type="button"
               onClick={() => onGoToStatus(submittedApp.id)}
               className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 cursor-pointer"
             >
-              前往查詢開通進度
+              查詢進度
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -451,7 +444,7 @@ export default function DriverWizard({
               onClick={handleResetWizard}
               className="text-sm font-medium text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline cursor-pointer"
             >
-              填寫另一位司機的入職資料
+              登記另一位司機
             </button>
           </div>
         </div>
@@ -462,20 +455,16 @@ export default function DriverWizard({
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Compact Header */}
-      <div className="mb-8 flex flex-col gap-4 border-b border-slate-200 pb-6 md:flex-row md:items-end md:justify-between">
+      <div className="mb-6 flex flex-col gap-3 border-b border-slate-200 pb-5 md:flex-row md:items-end md:justify-between">
         <div className="max-w-2xl">
-          <div className="mb-3 flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>{COMPANY_NAME}</span>
-            <span aria-hidden="true">·</span>
-            <span>配送司機入職登記</span>
-            <span aria-hidden="true">·</span>
-            <span>需安裝 App：{totalAppCount} 款</span>
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl [text-wrap:balance]">
-            4 步完成 {totalAppCount} 款配送 App 安裝與開戶登記
+          <p className="text-xs font-medium text-slate-500">
+            {COMPANY_NAME} · 司機入職
+          </p>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl [text-wrap:balance]">
+            4 步完成司機入職登記
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600 sm:text-base">
-            完成拼多多商家版註冊後直接複製貼上帳戶 UID（無需上傳截圖），並下載安裝其餘指定 App 後填寫開戶資料。
+          <p className="mt-1.5 text-sm text-slate-600">
+            安裝 {totalAppCount} 款 App，完成註冊並填寫資料。
           </p>
         </div>
 
@@ -536,74 +525,66 @@ export default function DriverWizard({
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
                 <Smartphone className="h-4 w-4" />
-                <span>第 1 個必裝 App</span>
+                <span>第 1 款必裝 App</span>
               </div>
-              <h2 className="mt-2 text-xl font-bold text-[#0F2D59]">
-                下載與註冊「拼多多商家版」
+              <h2 className="mt-1.5 text-xl font-bold text-[#0F2D59]">
+                註冊「拼多多商家版」
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                請先在手機下載官方正版「拼多多商家版」，並自行註冊新帳戶。切勿使用來歷不明的連結或非官方安裝檔。
-              </p>
 
               {/* Critical Alert Box */}
-              <div className="mt-6 rounded-xl border border-[#FDBA74] bg-[#FFF7ED] p-5">
-                <div className="flex items-start gap-3">
+              <div className="mt-4 rounded-xl border border-[#FDBA74] bg-[#FFF7ED] p-4">
+                <div className="flex items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#EA580C]" />
                   <div>
                     <h3 className="text-sm font-bold text-[#9A3412]">
-                      重要防呆提醒：電郵或電話號碼必須未曾註冊過
+                      必須使用未註冊過的新號碼
                     </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[#9A3412]">
-                      申請拼多多商家版帳戶所使用的<strong>電郵號碼或手機號碼，必須以往從未註冊過拼多多商家版</strong>。如果系統提示已註冊過，<strong>必須更換使用另一個新號碼</strong>，否則會影響後台綁定與派單。
+                    <p className="mt-1 text-sm text-[#9A3412]">
+                      曾註冊商家版的電郵／手機號無法綁定，請改用新號碼。
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
-                  <p className="text-xs font-medium text-slate-500">iOS（iPhone / iPad）</p>
-                  <p className="mt-1 text-base font-semibold text-slate-900">App Store 官方搜尋</p>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    打開 App Store 搜尋「拼多多商家版」，認準開發者為「上海寻梦信息技术有限公司」後下載。
-                  </p>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                  <p className="text-xs font-medium text-slate-500">iOS</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">App Store 搜尋「拼多多商家版」</p>
+                  <p className="mt-1 text-xs text-slate-600">開發者：上海寻梦信息技术有限公司</p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
-                  <p className="text-xs font-medium text-slate-500">Android（安卓手機）</p>
-                  <p className="mt-1 text-base font-semibold text-slate-900">官方網站／應用市場</p>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    透過拼多多商家後台官網掃碼下載官方 APK，或於騰訊應用寶、華為／小米應用市場搜尋安裝。
-                  </p>
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                  <p className="text-xs font-medium text-slate-500">Android</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">官網或應用市場下載</p>
                   <a
                     href="https://mms.pinduoduo.com/"
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0057C2] hover:underline"
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#0057C2] hover:underline"
                   >
-                    前往拼多多商家官方入口
+                    官方入口
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
               </div>
 
-              <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+              <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
                 <h3 className="text-sm font-bold text-[#0F2D59]">
-                  註冊方式：必須點選「集運賬號註冊」並填寫資料
+                  請選「集運賬號註冊」
                 </h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  打開「拼多多商家版」後，請勿直接按「一键快速开店」或微信登入，請跟隨下方兩張圖示點選<strong>「集運賬號註冊」</strong>，再選擇區號（如 <span className="font-mono font-semibold text-slate-800">00852</span>）並輸入未曾註冊過的手機號碼、密碼與驗證碼完成註冊。
+                <p className="mt-1 text-xs text-slate-600">
+                  勿按「一键快速开店」或微信登入。
                 </p>
 
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#0F2D59]">圖 1：點選「集運賬號註冊」</span>
+                <div className="mt-3.5 grid gap-3.5 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F2D59]">圖 1：點「集運賬號註冊」</span>
                       <button
                         type="button"
                         onClick={() =>
                           setZoomedImg({
                             src: PDD_REGISTER_ENTRY_IMG_SRC,
-                            title: '註冊步驟 1：點選「登录」下方的「集運賬號註冊」',
+                            title: '圖 1：點「登录」下方的「集運賬號註冊」',
                           })
                         }
                         className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
@@ -618,25 +599,25 @@ export default function DriverWizard({
                       onClick={() =>
                         setZoomedImg({
                           src: PDD_REGISTER_ENTRY_IMG_SRC,
-                          title: '註冊步驟 1：點選「登录」下方的「集運賬號註冊」',
+                          title: '圖 1：點「登录」下方的「集運賬號註冊」',
                         })
                       }
-                      className="mx-auto h-72 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                      className="mx-auto h-64 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
                     />
-                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                      進入 App 畫面後，點擊<strong>「登录」按鈕下方的藍色文字「集運賬號註冊」</strong>。
+                    <p className="mt-2 text-xs text-slate-600">
+                      按「登录」下方的藍字。
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#0F2D59]">圖 2：填寫資料並完成註冊</span>
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F2D59]">圖 2：填資料註冊</span>
                       <button
                         type="button"
                         onClick={() =>
                           setZoomedImg({
                             src: PDD_REGISTER_FORM_IMG_SRC,
-                            title: '註冊步驟 2：填寫手機號、密碼與驗證碼後按「立即註冊」',
+                            title: '圖 2：填手機、密碼與驗證碼後按「立即註冊」',
                           })
                         }
                         className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
@@ -651,13 +632,13 @@ export default function DriverWizard({
                       onClick={() =>
                         setZoomedImg({
                           src: PDD_REGISTER_FORM_IMG_SRC,
-                          title: '註冊步驟 2：填寫手機號、密碼與驗證碼後按「立即註冊」',
+                          title: '圖 2：填手機、密碼與驗證碼後按「立即註冊」',
                         })
                       }
-                      className="mx-auto h-72 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                      className="mx-auto h-64 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
                     />
-                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                      選擇區號（例如 <span className="font-mono font-semibold text-slate-800">00852</span>），填寫<strong>手機號、登錄密碼、確認密碼</strong>，按「獲取驗證碼」輸入後勾選協議並點擊<strong>「立即註冊」</strong>。
+                    <p className="mt-2 text-xs text-slate-600">
+                      選區號 <span className="font-mono font-semibold text-slate-800">00852</span>，填手機、密碼與驗證碼。
                     </p>
                   </div>
                 </div>
@@ -665,7 +646,7 @@ export default function DriverWizard({
 
               <label
                 htmlFor="confirm-fresh-account"
-                className={`mt-6 flex min-h-[56px] cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${
+                className={`mt-5 flex min-h-[52px] cursor-pointer items-center gap-3 rounded-xl border p-4 transition-colors ${
                   emailOrPhoneConfirmed
                     ? 'border-[#0057C2] bg-[#EFF6FF]'
                     : 'border-slate-300 bg-white hover:bg-slate-50'
@@ -679,26 +660,26 @@ export default function DriverWizard({
                     setEmailOrPhoneConfirmed(e.target.checked);
                     if (e.target.checked) setStep1Error('');
                   }}
-                  className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 accent-[#0057C2]"
+                  className="h-5 w-5 shrink-0 rounded border-slate-300 accent-[#0057C2]"
                 />
-                <span className="text-sm font-medium leading-relaxed text-slate-900">
-                  我已下載官方版「拼多多商家版」並透過<strong>「集運賬號註冊」</strong>填寫資料，確認使用的<strong>電郵／手機號碼以往未曾註冊過</strong>（若已註冊已更換另一個新號碼）。
+                <span className="text-sm font-medium text-slate-900">
+                  已透過「集運賬號註冊」，且使用未註冊過的新號碼
                 </span>
               </label>
 
               {step1Error && (
-                <p role="alert" className="mt-3 text-sm font-medium text-[#C2410C]">
+                <p role="alert" className="mt-2.5 text-sm font-medium text-[#C2410C]">
                   {step1Error}
                 </p>
               )}
 
-              <div className="mt-8 flex justify-end">
+              <div className="mt-6 flex justify-end">
                 <button
                   type="button"
                   onClick={handleStep1Next}
                   className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] sm:w-auto cursor-pointer"
                 >
-                  下一步：複製並貼上 UID
+                  下一步：貼上 UID
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -710,26 +691,26 @@ export default function DriverWizard({
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
                 <ClipboardPaste className="h-4 w-4" />
-                <span>無需截圖上傳，一鍵復製貼上即可</span>
+                <span>免上傳截圖</span>
               </div>
-              <h2 className="mt-2 text-xl font-bold text-[#0F2D59]">
-                進入「設置」復製並貼上帳戶 UID
+              <h2 className="mt-1.5 text-xl font-bold text-[#0F2D59]">
+                複製貼上帳戶 UID
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                登入拼多多商家版後，請跟隨下方兩張圖示點擊右上角齒輪進入「設置」，再按帳戶 UID 右側的「復製」按鈕，回到本頁貼上即可。
+              <p className="mt-1.5 text-sm text-slate-600">
+                跟隨下圖複製純數字 UID，回來貼上即可。
               </p>
 
               {/* Two-step visual screenshots */}
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#0F2D59]">圖 1：按右上角齒輪「設置」</span>
+              <div className="mt-5 grid gap-3.5 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0F2D59]">圖 1：右上角「設置」</span>
                     <button
                       type="button"
                       onClick={() =>
                         setZoomedImg({
                           src: PDD_HOME_IMG_SRC,
-                          title: '步驟 1：進入後按右上角齒輪「設置」',
+                          title: '圖 1：按右上角齒輪「設置」',
                         })
                       }
                       className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
@@ -744,25 +725,25 @@ export default function DriverWizard({
                     onClick={() =>
                       setZoomedImg({
                         src: PDD_HOME_IMG_SRC,
-                        title: '步驟 1：進入後按右上角齒輪「設置」',
+                        title: '圖 1：按右上角齒輪「設置」',
                       })
                     }
-                    className="mx-auto h-64 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                    className="mx-auto h-60 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
                   />
-                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                    打開 App 進入首頁後，點擊<strong>右上角齒輪圖示（設置）</strong>進入設定頁。
+                  <p className="mt-2 text-xs text-slate-600">
+                    點右上角齒輪圖示。
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#0F2D59]">圖 2：點擊 UID 旁「復製」</span>
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0F2D59]">圖 2：複製 UID</span>
                     <button
                       type="button"
                       onClick={() =>
                         setZoomedImg({
                           src: UID_EXAMPLE_IMG_SRC,
-                          title: '步驟 2：點擊帳戶 UID 右側「復製」按鈕',
+                          title: '圖 2：按帳戶 UID 旁「復製」',
                         })
                       }
                       className="text-xs font-medium text-[#0057C2] hover:underline whitespace-nowrap cursor-pointer"
@@ -777,28 +758,28 @@ export default function DriverWizard({
                     onClick={() =>
                       setZoomedImg({
                         src: UID_EXAMPLE_IMG_SRC,
-                        title: '步驟 2：點擊帳戶 UID 右側「復製」按鈕',
+                        title: '圖 2：按帳戶 UID 旁「復製」',
                       })
                     }
-                    className="mx-auto h-64 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
+                    className="mx-auto h-60 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain"
                   />
-                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                    在第一行「帳戶UID」（例如 <span className="font-mono font-semibold text-[#0F2D59] tabular-nums">194655701</span>）右側按<strong>「復製」</strong>。
+                  <p className="mt-2 text-xs text-slate-600">
+                    按 UID 旁「復製」（例：<span className="font-mono font-semibold text-[#0F2D59] tabular-nums">194655701</span>）。
                   </p>
                 </div>
               </div>
 
               {/* Copy-paste UID input */}
-              <div className="mt-6">
+              <div className="mt-5">
                 <label htmlFor="pdd-uid-input" className="block text-sm font-semibold text-slate-900">
-                  貼上拼多多商家版「帳戶UID」（必填，純數字）
+                  帳戶 UID（純數字）*
                 </label>
                 <div className="mt-2 flex flex-col gap-2.5 sm:flex-row">
                   <input
                     id="pdd-uid-input"
                     type="text"
                     inputMode="numeric"
-                    placeholder="請按右側「一鍵貼上」或長按貼上 UID"
+                    placeholder="按「一鍵貼上」或長按貼上"
                     value={pddUid}
                     onChange={(e) => {
                       setPddUid(e.target.value.replace(/\D+/g, ''));
@@ -816,17 +797,17 @@ export default function DriverWizard({
                   </button>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-500">
-                  系統會自動保留純數字。不用上傳截圖，但請確認貼上的數字與「設置」頁完全相同。
+                  自動只保留數字，請核對無誤。
                 </p>
 
                 {step2Error && (
-                  <p role="alert" className="mt-2.5 text-sm font-medium text-[#C2410C]">
+                  <p role="alert" className="mt-2 text-sm font-medium text-[#C2410C]">
                     {step2Error}
                   </p>
                 )}
               </div>
 
-              <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -840,7 +821,7 @@ export default function DriverWizard({
                   onClick={handleStep2Next}
                   className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
                 >
-                  下一步：下載 App 與填寫資料
+                  下一步：下載與填資料
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -852,25 +833,23 @@ export default function DriverWizard({
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
                 <Truck className="h-4 w-4" />
-                <span>下載指定 App 並填寫開戶資料</span>
+                <span>下載與填資料</span>
               </div>
-              <h2 className="mt-2 text-xl font-bold text-[#0F2D59]">
-                {secondAppConfig.enabled && showThirdApp
-                  ? '安裝指定配送 App 並填寫車輛資料'
-                  : '確認安裝並填寫車輛資料'}
+              <h2 className="mt-1.5 text-xl font-bold text-[#0F2D59]">
+                安裝指定 App 並填寫資料
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                以下指定 App 均由{COMPANY_NAME}於後台開通帳戶後提供登入資料，請先點擊下方按鈕下載安裝，再填寫車輛與司機資料。
+              <p className="mt-1.5 text-sm text-slate-600">
+                帳號由公司後台開通，請先下載安裝。
               </p>
 
               {/* App 2 Download Card */}
               {secondAppConfig.enabled && (
-                <div className="mt-6 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
+                <div className="mt-5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <p className="text-xs font-semibold text-[#0057C2]">第 2 個必裝 App</p>
+                      <p className="text-xs font-semibold text-[#0057C2]">第 2 款必裝 App</p>
                       <h3 className="mt-0.5 text-base font-bold text-[#0F2D59]">{secondAppConfig.name}</h3>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      <p className="mt-1 text-xs text-slate-600">
                         {secondAppConfig.downloadHint}
                       </p>
                     </div>
@@ -883,7 +862,7 @@ export default function DriverWizard({
                           className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0057C2] px-4 text-xs font-semibold text-white hover:bg-[#00449E] whitespace-nowrap"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          下載安裝
+                          下載
                         </a>
                         <button
                           type="button"
@@ -891,14 +870,14 @@ export default function DriverWizard({
                           className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                         >
                           <ClipboardCopy className="h-3.5 w-3.5" />
-                          複製網址
+                          複製連結
                         </button>
                       </div>
                     )}
                   </div>
                   <label
                     htmlFor="confirm-hkzm-app"
-                    className="mt-3.5 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5"
+                    className="mt-3 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2"
                   >
                     <input
                       id="confirm-hkzm-app"
@@ -922,12 +901,12 @@ export default function DriverWizard({
 
               {/* App 3 Download Card */}
               {showThirdApp && (
-                <div className="mt-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
+                <div className="mt-3.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <p className="text-xs font-semibold text-[#0057C2]">第 3 個必裝 App</p>
+                      <p className="text-xs font-semibold text-[#0057C2]">第 3 款必裝 App</p>
                       <h3 className="mt-0.5 text-base font-bold text-[#0F2D59]">{thirdAppConfig.name}</h3>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      <p className="mt-1 text-xs text-slate-600">
                         {thirdAppConfig.downloadHint}
                       </p>
                     </div>
@@ -940,7 +919,7 @@ export default function DriverWizard({
                           className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0F2D59] px-4 text-xs font-semibold text-white hover:bg-[#1E3A6D] whitespace-nowrap"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          下載安裝
+                          下載
                         </a>
                         <button
                           type="button"
@@ -948,7 +927,7 @@ export default function DriverWizard({
                           className="inline-flex h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                         >
                           <ClipboardCopy className="h-3.5 w-3.5" />
-                          複製網址
+                          複製連結
                         </button>
                       </div>
                     )}
@@ -978,17 +957,17 @@ export default function DriverWizard({
               )}
 
               {/* Driver & Vehicle Form */}
-              <div className="mt-7 border-t border-slate-200 pt-6">
-                <h3 className="text-base font-bold text-[#0F2D59]">開戶基本資料</h3>
-                <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-6 border-t border-slate-200 pt-5">
+                <h3 className="text-base font-bold text-[#0F2D59]">基本資料</h3>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="driver-name" className="block text-sm font-semibold text-slate-900">
-                      司機姓名 *
+                      姓名 *
                     </label>
                     <input
                       id="driver-name"
                       type="text"
-                      placeholder="例如：陳大文"
+                      placeholder="陳大文"
                       value={driverName}
                       onChange={(e) => {
                         setDriverName(e.target.value);
@@ -1008,7 +987,7 @@ export default function DriverWizard({
                     <input
                       id="license-plate"
                       type="text"
-                      placeholder="例如：VG 8821"
+                      placeholder="VG 8821"
                       value={licensePlate}
                       onChange={(e) => {
                         setLicensePlate(e.target.value.toUpperCase());
@@ -1023,12 +1002,12 @@ export default function DriverWizard({
 
                   <div>
                     <label htmlFor="driver-phone" className="block text-sm font-semibold text-slate-900">
-                      主要聯絡號碼（WhatsApp） *
+                      主要聯絡號碼 *
                     </label>
                     <input
                       id="driver-phone"
                       type="tel"
-                      placeholder="例如：9123 4567"
+                      placeholder="9123 4567（WhatsApp）"
                       value={phone}
                       onChange={(e) => {
                         setPhone(e.target.value);
@@ -1048,7 +1027,7 @@ export default function DriverWizard({
                     <input
                       id="driver-secondary-phone"
                       type="tel"
-                      placeholder="如有備用電話可填寫"
+                      placeholder="備用電話"
                       value={secondaryPhone}
                       onChange={(e) => {
                         setSecondaryPhone(e.target.value);
@@ -1063,8 +1042,8 @@ export default function DriverWizard({
                 </div>
 
                 {/* Personal / Company / Fleet selector */}
-                <div className="mt-6">
-                  <p className="text-sm font-semibold text-slate-900">個人／公司車／車隊 *</p>
+                <div className="mt-5">
+                  <p className="text-sm font-semibold text-slate-900">所屬類別 *</p>
                   <div className="mt-2.5 grid grid-cols-3 gap-2.5 sm:gap-3">
                     {AFFILIATION_TYPES.map((type) => {
                       const selected = affiliationType === type;
@@ -1118,14 +1097,14 @@ export default function DriverWizard({
                         <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.fleetName}</p>
                       )}
                       <p className="mt-1.5 text-xs text-slate-500">
-                        選擇「車隊」時，服務費將由所屬車隊統一結算。
+                        服務費由車隊統一結算。
                       </p>
                     </div>
                   )}
 
                   {affiliationType !== 'fleet' && (
-                    <div className="mt-5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
-                      <p className="text-sm font-semibold text-[#0F2D59]">服務費結算方式 *</p>
+                    <div className="mt-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+                      <p className="text-sm font-semibold text-[#0F2D59]">結算方式 *</p>
                       <div className="mt-2.5 grid grid-cols-2 gap-3">
                         {(['cheque', 'bank_transfer'] as const).map((method) => {
                           const selected = settlementMethod === method;
@@ -1184,12 +1163,12 @@ export default function DriverWizard({
 
                           <div>
                             <label htmlFor="bank-account-name" className="block text-xs font-semibold text-slate-900">
-                              戶口名稱（收款人姓名） *
+                              戶口名稱 *
                             </label>
                             <input
                               id="bank-account-name"
                               type="text"
-                              placeholder="例如：CHAN TAI MAN"
+                              placeholder="CHAN TAI MAN"
                               value={bankAccountName}
                               onChange={(e) => {
                                 setBankAccountName(e.target.value);
@@ -1212,7 +1191,7 @@ export default function DriverWizard({
                               id="bank-account-number"
                               type="text"
                               inputMode="text"
-                              placeholder="例如：123-456789-001"
+                              placeholder="123-456789-001"
                               value={bankAccountNumber}
                               onChange={(e) => {
                                 setBankAccountNumber(e.target.value);
@@ -1229,7 +1208,7 @@ export default function DriverWizard({
 
                           <div className="sm:col-span-2">
                             <p className="text-xs font-semibold text-slate-900">
-                              銀行咭相片（作核對戶口之用，自動壓縮至 1 MB 內） *
+                              銀行咭相片 *
                             </p>
                             <input
                               ref={bankCardInputRef}
@@ -1243,16 +1222,16 @@ export default function DriverWizard({
                             {!bankCardPhoto ? (
                               <label
                                 htmlFor="bank-card-photo-input"
-                                className="mt-1.5 flex min-h-[112px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-4 py-5 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
+                                className="mt-1.5 flex min-h-[104px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-4 py-4 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
                               >
                                 <Upload className="h-5 w-5 text-[#0057C2]" />
-                                <span className="mt-2 text-sm font-semibold text-slate-900">
+                                <span className="mt-1.5 text-sm font-semibold text-slate-900">
                                   {compressingBankPhoto
-                                    ? '正在壓縮相片…'
-                                    : '點擊拍攝或選擇銀行咭相片'}
+                                    ? '壓縮中…'
+                                    : '上傳銀行咭相片'}
                                 </span>
-                                <span className="mt-1 text-xs text-slate-500">
-                                  請清楚拍出銀行名稱、姓名及戶口號碼，系統自動壓縮至 1 MB 以內
+                                <span className="mt-0.5 text-xs text-slate-500">
+                                  需清楚顯示姓名及號碼（自動壓縮至 1 MB 內）
                                 </span>
                               </label>
                             ) : (
@@ -1271,10 +1250,10 @@ export default function DriverWizard({
                                   />
                                   <div className="min-w-0 flex-1 space-y-1">
                                     <p className="text-sm font-semibold text-[#15803D]">
-                                      銀行咭相片已準備就緒（1 MB 內）
+                                      已壓縮就緒
                                     </p>
                                     <p className="font-mono text-xs text-slate-600 tabular-nums">
-                                      原始 {formatFileSize(bankCardPhoto.originalBytes)} → 上傳{' '}
+                                      {formatFileSize(bankCardPhoto.originalBytes)} →{' '}
                                       {formatFileSize(bankCardPhoto.compressedBytes)}
                                     </p>
                                     <div className="flex flex-wrap gap-2 pt-1.5">
@@ -1311,8 +1290,8 @@ export default function DriverWizard({
                 </div>
 
                 {/* Vehicle type selector */}
-                <div className="mt-6">
-                  <p className="text-sm font-semibold text-slate-900">使用車輛類型 *</p>
+                <div className="mt-5">
+                  <p className="text-sm font-semibold text-slate-900">車輛類型 *</p>
                   <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
                     {VEHICLE_TYPES.map((type) => {
                       const selected = vehicleType === type;
@@ -1344,36 +1323,32 @@ export default function DriverWizard({
                 </div>
 
                 {/* Familiar Districts (optional multi-select) */}
-                <div className="mt-7 border-t border-slate-200 pt-6">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
-                    <MapPin className="h-4 w-4" />
-                    <span>配送經驗（選填）</span>
-                  </div>
-                  <h3 className="mt-1 text-base font-bold text-[#0F2D59]">
-                    熟悉的行政區（選填，可多選）
+                <div className="mt-6 border-t border-slate-200 pt-5">
+                  <h3 className="flex items-center gap-1.5 text-base font-bold text-[#0F2D59]">
+                    <MapPin className="h-4 w-4 text-[#0057C2]" />
+                    <span>熟悉的行政區（選填，可多選）</span>
                   </h3>
-                  <p className="mt-1 mb-3.5 text-xs leading-relaxed text-slate-600">
-                    請勾選您熟悉派送的香港行政區（可複選或整區全選），方便專員安排合適路線；若暫不選擇可直接跳過。
+                  <p className="mt-1 mb-3 text-xs text-slate-500">
+                    方便安排路線，可跳過。
                   </p>
                   <DistrictMultiSelect
                     selected={familiarDistricts}
                     onChange={setFamiliarDistricts}
-                    emptyHint="尚未選擇熟悉的行政區（選填）"
+                    emptyHint="未選擇"
                   />
                 </div>
 
                 {/* ID Number & Compressed ID Photo Upload */}
-                <div className="mt-7 border-t border-slate-200 pt-6">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
-                    <IdCard className="h-4 w-4" />
-                    <span>身份核實資料</span>
-                  </div>
-                  <h3 className="mt-1 text-base font-bold text-[#0F2D59]">身份證號碼與相片上傳</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    相片會於手機自動壓縮至 1 MB 以內並安全保存於伺服器，僅供{COMPANY_NAME}專員核對身份及開戶使用，不會於公開查詢頁面顯示。
+                <div className="mt-6 border-t border-slate-200 pt-5">
+                  <h3 className="flex items-center gap-1.5 text-base font-bold text-[#0F2D59]">
+                    <IdCard className="h-4 w-4 text-[#0057C2]" />
+                    <span>身份證資料</span>
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    僅供內部核對，不會公開顯示。
                   </p>
 
-                  <div className="mt-4 space-y-4">
+                  <div className="mt-3.5 space-y-4">
                     <div>
                       <label htmlFor="id-number" className="block text-sm font-semibold text-slate-900">
                         身份證號碼 *
@@ -1381,7 +1356,7 @@ export default function DriverWizard({
                       <input
                         id="id-number"
                         type="text"
-                        placeholder="例如：A123456(7)"
+                        placeholder="A123456(7)"
                         value={idNumber}
                         onChange={(e) => {
                           setIdNumber(e.target.value.toUpperCase());
@@ -1396,7 +1371,7 @@ export default function DriverWizard({
 
                     <div>
                       <p className="text-sm font-semibold text-slate-900">
-                        身份證相片（自動壓縮至 1 MB 內） *
+                        身份證相片 *
                       </p>
                       <input
                         ref={idPhotoInputRef}
@@ -1410,14 +1385,14 @@ export default function DriverWizard({
                       {!idPhoto ? (
                         <label
                           htmlFor="id-photo-input"
-                          className="mt-1.5 flex min-h-[120px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-6 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
+                          className="mt-1.5 flex min-h-[108px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-5 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
                         >
-                          <Upload className="h-6 w-6 text-[#0057C2]" />
-                          <span className="mt-2 text-sm font-semibold text-slate-900">
-                            {compressingPhoto ? '正在壓縮相片…' : '點擊拍攝或選擇身份證相片'}
+                          <Upload className="h-5 w-5 text-[#0057C2]" />
+                          <span className="mt-1.5 text-sm font-semibold text-slate-900">
+                            {compressingPhoto ? '壓縮中…' : '上傳身份證相片'}
                           </span>
-                          <span className="mt-1 text-xs text-slate-500">
-                            支援 JPG / PNG / WebP，系統會自動壓縮至 1 MB 以內
+                          <span className="mt-0.5 text-xs text-slate-500">
+                            自動壓縮至 1 MB 內
                           </span>
                         </label>
                       ) : (
@@ -1433,12 +1408,11 @@ export default function DriverWizard({
                             />
                             <div className="min-w-0 flex-1 space-y-1">
                               <p className="text-sm font-semibold text-[#15803D]">
-                                相片已準備就緒（已壓縮至 1 MB 內）
+                                已壓縮就緒
                               </p>
                               <p className="font-mono text-xs text-slate-600 tabular-nums">
-                                原始 {formatFileSize(idPhoto.originalBytes)} → 上傳{' '}
-                                {formatFileSize(idPhoto.compressedBytes)}（{idPhoto.width} ×{' '}
-                                {idPhoto.height}）
+                                {formatFileSize(idPhoto.originalBytes)} →{' '}
+                                {formatFileSize(idPhoto.compressedBytes)}
                               </p>
                               <div className="flex flex-wrap gap-2 pt-2">
                                 <label
@@ -1484,7 +1458,7 @@ export default function DriverWizard({
                   onClick={handleStep3Next}
                   className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                 >
-                  下一步：最終核對資料
+                  下一步：核對資料
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1495,70 +1469,70 @@ export default function DriverWizard({
           {step === 4 && (
             <div>
               <h2 className="text-xl font-bold text-[#0F2D59]">
-                送出前請最後核對以下資料
+                核對資料
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                確認無誤後點擊「確認送出登記」，系統會立即建立您的案件編號，方便追蹤專員開通帳號的進度。
+              <p className="mt-1 text-sm text-slate-600">
+                確認無誤後送出。
               </p>
 
-              <dl className="mt-6 divide-y divide-slate-200 rounded-xl border border-slate-200">
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">拼多多商家版 UID</dt>
+              <dl className="mt-5 divide-y divide-slate-200 rounded-xl border border-slate-200">
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">拼多多 UID</dt>
                   <dd className="font-mono text-base font-semibold text-[#0F2D59] tabular-nums">
                     {pddUid}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">未註冊電郵／號碼確認</dt>
-                  <dd className="text-sm font-medium text-[#15803D]">已確認使用新號碼</dd>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">新號碼確認</dt>
+                  <dd className="text-sm font-medium text-[#15803D]">已確認</dd>
                 </div>
                 {secondAppConfig.enabled && (
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                     <dt className="text-sm text-slate-500">{secondAppConfig.name}</dt>
                     <dd className="text-sm font-medium text-[#15803D]">
-                      {hkzmAppDownloadedConfirmed ? '已確認下載安裝' : '尚未確認'}
+                      {hkzmAppDownloadedConfirmed ? '已安裝' : '未確認'}
                     </dd>
                   </div>
                 )}
                 {showThirdApp && (
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                     <dt className="text-sm text-slate-500">{thirdAppConfig.name}</dt>
                     <dd className="text-sm font-medium text-[#15803D]">
-                      {thirdAppConfirmed ? '已確認下載安裝' : '尚未確認'}
+                      {thirdAppConfirmed ? '已安裝' : '未確認'}
                     </dd>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">司機姓名</dt>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">姓名</dt>
                   <dd className="text-sm font-semibold text-slate-900">{driverName}</dd>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">主要聯絡號碼</dt>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">主要電話</dt>
                   <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">{phone}</dd>
                 </div>
                 {secondaryPhone.trim() && (
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                    <dt className="text-sm text-slate-500">副聯絡號碼</dt>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                    <dt className="text-sm text-slate-500">副電話</dt>
                     <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">
                       {secondaryPhone}
                     </dd>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">車牌號碼</dt>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">車牌</dt>
                   <dd className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                     {licensePlate}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">個人／公司車／車隊</dt>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">所屬類別</dt>
                   <dd className="text-sm font-medium text-slate-900">
                     {AFFILIATION_LABELS[affiliationType]}
                     {affiliationType === 'fleet' && fleetName ? `（${fleetName}）` : ''}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">服務費結算方式</dt>
+                <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                  <dt className="text-sm text-slate-500">結算方式</dt>
                   <dd className="text-sm font-medium text-slate-900">
                     {affiliationType === 'fleet'
                       ? SETTLEMENT_LABELS.fleet_managed
@@ -1661,7 +1635,7 @@ export default function DriverWizard({
                   onClick={handleFinalSubmit}
                   className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-7 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                 >
-                  {isSubmitting ? '送出中…' : '確認送出登記'}
+                  {isSubmitting ? '送出中…' : '確認送出'}
                   <CheckCircle2 className="h-4 w-4" />
                 </button>
               </div>
@@ -1680,7 +1654,7 @@ export default function DriverWizard({
                 className="h-7 w-7 rounded border border-slate-200 object-contain"
               />
               <span className="text-sm font-semibold text-[#0F2D59]">
-                快速取得拼多多 UID 步驟
+                UID 圖示參考
               </span>
             </div>
 
@@ -1690,7 +1664,7 @@ export default function DriverWizard({
                 onClick={() =>
                   setZoomedImg({
                     src: PDD_HOME_IMG_SRC,
-                    title: '步驟 1：進入後按右上角齒輪「設置」',
+                    title: '圖 1：按右上角齒輪「設置」',
                   })
                 }
                 className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-[#0057C2] cursor-zoom-in"
@@ -1702,7 +1676,7 @@ export default function DriverWizard({
                   className="h-40 w-full object-contain bg-white"
                 />
                 <span className="block border-t border-slate-100 bg-white py-1.5 text-[11px] font-medium text-slate-700">
-                  1. 按右上角齒輪
+                  1. 右上角齒輪
                 </span>
               </button>
               <button
@@ -1710,7 +1684,7 @@ export default function DriverWizard({
                 onClick={() =>
                   setZoomedImg({
                     src: UID_EXAMPLE_IMG_SRC,
-                    title: '步驟 2：點擊帳戶 UID 右側「復製」按鈕',
+                    title: '圖 2：按帳戶 UID 旁「復製」',
                   })
                 }
                 className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-[#0057C2] cursor-zoom-in"
@@ -1722,17 +1696,14 @@ export default function DriverWizard({
                   className="h-40 w-full object-contain bg-white"
                 />
                 <span className="block border-t border-slate-100 bg-white py-1.5 text-[11px] font-medium text-slate-700">
-                  2. 按「復製」UID
+                  2. 按「復製」
                 </span>
               </button>
             </div>
-            <p className="mt-2.5 text-center text-[11px] text-slate-500">
-              點擊任一圖片可放大檢視
-            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h3 className="text-sm font-semibold text-[#0F2D59]">APK 快速下載連結</h3>
+            <h3 className="text-sm font-semibold text-[#0F2D59]">APK 快速下載</h3>
             <div className="mt-3 space-y-2.5">
               {secondAppConfig.enabled && safeSecondAppUrl && (
                 <a
@@ -1757,9 +1728,6 @@ export default function DriverWizard({
                 </a>
               )}
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-500">
-              以上指定 App 均需由{COMPANY_NAME}開通帳戶後提供登入帳號與密碼。
-            </p>
           </div>
         </aside>
       </div>

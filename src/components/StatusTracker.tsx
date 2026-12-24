@@ -29,9 +29,9 @@ interface StatusTrackerProps {
 }
 
 const PROGRESS_STAGES: { status: ApplicationStatus; title: string; detail: string }[] = [
-  { status: 'pending_review', title: '資料已提交', detail: '等待專員核對資料與 UID' },
-  { status: 'ready_to_provision', title: '核對完成', detail: '正於後台建立指定配送 App 帳戶' },
-  { status: 'completed', title: '帳號已開通', detail: '可複製登入帳號與密碼開始使用' },
+  { status: 'pending_review', title: '已提交', detail: '等待核對' },
+  { status: 'ready_to_provision', title: '核對完成', detail: '開通帳號中' },
+  { status: 'completed', title: '已開通', detail: '可複製登入資料' },
 ];
 
 function getStageIndex(status: ApplicationStatus): number {
@@ -109,32 +109,23 @@ export default function StatusTracker({
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8 animate-subtle-rise">
-      <div className="mb-8 border-b border-slate-200 pb-6">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-          <span>{COMPANY_NAME}</span>
-          <span aria-hidden="true">·</span>
-          <span>司機自助進度查詢</span>
-        </div>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl">
-          查詢帳號開通進度與登入資料
+      <div className="mb-6 border-b border-slate-200 pb-5">
+        <p className="text-xs font-medium text-slate-500">
+          {COMPANY_NAME} · 進度查詢
+        </p>
+        <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#0F2D59] sm:text-3xl">
+          查詢開通進度
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          請輸入完整的案件編號、車牌號碼、主要／副聯絡號碼或拼多多 UID，即時查看審核狀態與
-          {[
-            secondAppConfig.enabled ? secondAppConfig.name : '',
-            showThirdApp ? thirdAppConfig.name : '',
-          ]
-            .filter(Boolean)
-            .join('／') || '配送 App'}
-          登入資訊。
+        <p className="mt-1.5 text-sm text-slate-600">
+          輸入案件編號、車牌、電話或拼多多 UID。
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-3 sm:flex-row">
+        <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3 sm:flex-row">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="例如：ZX-20261221-001 或 KK2345 或 64898603"
+              placeholder="編號 / 車牌 / 電話 / UID"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-12 w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
@@ -145,7 +136,7 @@ export default function StatusTracker({
             disabled={loading}
             className="inline-flex h-12 shrink-0 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
           >
-            {loading ? '查詢中…' : '查詢進度'}
+            {loading ? '查詢中…' : '查詢'}
           </button>
         </form>
       </div>
@@ -157,29 +148,26 @@ export default function StatusTracker({
       )}
 
       {!searchedQuery ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-          <Clock className="mx-auto h-8 w-8 text-slate-300" />
-          <p className="mt-3 text-base font-semibold text-slate-900">請輸入查詢條件開始檢索</p>
-          <p className="mt-1.5 text-sm text-slate-500">
-            尚未提交入職資料？您可以先前往完成拼多多商家版 UID 與車輛資料登記。
-          </p>
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <Clock className="mx-auto h-7 w-7 text-slate-300" />
+          <p className="mt-2.5 text-sm font-semibold text-slate-900">輸入資料開始查詢</p>
           <button
             type="button"
             onClick={onStartOnboarding}
-            className="mt-5 inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+            className="mt-4 inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
           >
-            前往司機入職登記
+            前往入職登記
           </button>
         </div>
       ) : loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          正在查詢案件進度…
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          查詢中…
         </div>
       ) : matchedApps.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-900">找不到符合「{searchedQuery}」的案件</p>
-          <p className="mt-1.5 text-sm text-slate-500">
-            請確認輸入的是完整的案件編號、車牌、電話或拼多多 UID，或聯絡您的招攬專員協助查詢。
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <p className="text-base font-semibold text-slate-900">找不到「{searchedQuery}」</p>
+          <p className="mt-1 text-sm text-slate-500">
+            請確認輸入完整編號、車牌、電話或 UID。
           </p>
         </div>
       ) : (
@@ -280,10 +268,9 @@ export default function StatusTracker({
                     <div className="flex items-start gap-2.5">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#EA580C]" />
                       <div>
-                        <p className="font-semibold">需要補充或再次確認資料</p>
+                        <p className="font-semibold">需補件或核對資料</p>
                         <p className="mt-1 leading-relaxed">
-                          {app.specialistNote ||
-                            '專員需要與您確認拼多多商家版 UID 或車輛資訊，請聯絡招攬專員。'}
+                          {app.specialistNote || '請聯絡招攬專員核對 UID 或車輛資料。'}
                         </p>
                       </div>
                     </div>
@@ -332,7 +319,7 @@ export default function StatusTracker({
                           </div>
                           <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
                             <div className="min-w-0">
-                              <p className="text-xs text-slate-500">初始密碼／登入指示</p>
+                              <p className="text-xs text-slate-500">初始密碼</p>
                               <p className="truncate font-mono text-sm font-semibold text-slate-900">
                                 {app.hkzmTempPassword || '（請聯絡專員取得）'}
                               </p>
@@ -392,7 +379,7 @@ export default function StatusTracker({
                           </div>
                           <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3.5 py-2.5">
                             <div className="min-w-0">
-                              <p className="text-xs text-slate-500">初始密碼／登入指示</p>
+                              <p className="text-xs text-slate-500">初始密碼</p>
                               <p className="truncate font-mono text-sm font-semibold text-slate-900">
                                 {app.thirdAppTempPassword || '（請聯絡專員取得）'}
                               </p>

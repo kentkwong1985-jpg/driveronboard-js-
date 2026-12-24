@@ -119,20 +119,18 @@ interface ServerStore {
 const DEFAULT_SECOND_APP_CONFIG: ManagedAppConfig = {
   enabled: true,
   name: '港珠澳快運 App（Android APK）',
-  downloadHint:
-    '下載後請允許瀏覽器「安裝未知應用程式」以完成安裝；登入帳號將由我司後台配置後發送。',
+  downloadHint: '安裝時請允許「安裝未知應用程式」。帳號由專員開通。',
   downloadUrl: HKZM_APP_DEFAULT_URL,
-  reminder: '我已下載並安裝「港珠澳快運 App」，等待專員開通後提供帳號',
+  reminder: '已下載並安裝',
 };
 
 const DEFAULT_THIRD_APP_CONFIG: ManagedAppConfig = {
   enabled: true,
   visibleToDrivers: true,
   name: '第 3 個指定 App（國際配送端）',
-  downloadHint:
-    '請點擊下方連結下載並安裝 Android APK，安裝完成後等待忠迅物流有限公司於後台開通帳戶並提供登入資料。',
+  downloadHint: '下載安裝 APK，帳號由專員開通。',
   downloadUrl: THIRD_APP_DEFAULT_URL,
-  reminder: '我已下載並安裝此 App，了解需由忠迅物流有限公司開通帳戶後提供登入資料。',
+  reminder: '已下載並安裝',
 };
 
 function isAppVisibleToDrivers(config: ManagedAppConfig): boolean {

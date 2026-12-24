@@ -18,9 +18,9 @@ export type VehicleType = 'Van' | '5.5噸' | '9噸';
 export const VEHICLE_TYPES: VehicleType[] = ['Van', '5.5噸', '9噸'];
 
 export const VEHICLE_DESCRIPTIONS: Record<VehicleType, string> = {
-  Van: '輕型客貨車／麵包車（市區散件、小體積急件）',
-  '5.5噸': '5.5噸貨車（中型倉配、標準卡板與批發線）',
-  '9噸': '9噸貨車（大型幹線調撥、高載重配送線）',
+  Van: '客貨車／市區散件',
+  '5.5噸': '中型貨車／卡板批發',
+  '9噸': '大型貨車／幹線調撥',
 };
 
 export type ApplicationStatus =
