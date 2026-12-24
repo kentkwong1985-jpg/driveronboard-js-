@@ -12,8 +12,8 @@ import {
   COMPANY_NAME,
   DriverApplication,
   SecondAppConfig,
+  SubmitApplicationPayload,
   ThirdAppConfig,
-  VehicleType,
 } from './types/onboarding';
 
 export default function App() {
@@ -61,17 +61,7 @@ export default function App() {
   }, []);
 
   const handleSubmitApplication = useCallback(
-    async (payload: {
-      driverName: string;
-      phone: string;
-      licensePlate: string;
-      fleetName: string;
-      vehicleType: VehicleType;
-      emailOrPhoneConfirmed: boolean;
-      pddUid: string;
-      hkzmAppDownloadedConfirmed: boolean;
-      thirdAppConfirmed: boolean;
-    }): Promise<DriverApplication | null> => {
+    async (payload: SubmitApplicationPayload): Promise<DriverApplication | null> => {
       try {
         const res = await fetch('/api/applications', {
           method: 'POST',

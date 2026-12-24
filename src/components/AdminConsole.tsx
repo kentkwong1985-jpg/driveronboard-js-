@@ -2,8 +2,11 @@ import {
   ClipboardCopy,
   Database,
   Download,
+  FileSpreadsheet,
+  IdCard,
   KeyRound,
   LogOut,
+  MapPin,
   RefreshCw,
   Search,
   Settings2,
@@ -14,13 +17,16 @@ import {
   buildAccountReadyMessage,
   copyToClipboard,
   exportApplicationsCsv,
+  exportApplicationsExcel,
   formatDateTime,
 } from '../lib/storage';
 import {
+  AFFILIATION_LABELS,
   ApplicationStatus,
   COMPANY_NAME,
   DriverApplication,
   SecondAppConfig,
+  SETTLEMENT_LABELS,
   STATUS_LABELS,
   STATUS_ORDER,
   ThirdAppConfig,
@@ -28,6 +34,7 @@ import {
   VehicleType,
 } from '../types/onboarding';
 import AdminAuthGate from './AdminAuthGate';
+import DistrictMultiSelect from './DistrictMultiSelect';
 
 interface AdminConsoleProps {
   secondAppConfig: SecondAppConfig;
@@ -82,6 +89,7 @@ export default function AdminConsole({
   const [draftThirdAccount, setDraftThirdAccount] = useState('');
   const [draftThirdPassword, setDraftThirdPassword] = useState('');
   const [draftNote, setDraftNote] = useState('');
+  const [draftAssignedDistricts, setDraftAssignedDistricts] = useState<string[]>([]);
 
   const [app2Draft, setApp2Draft] = useState<SecondAppConfig>(secondAppConfig);
   const [app3Draft, setApp3Draft] = useState<ThirdAppConfig>(thirdAppConfig);
@@ -89,6 +97,11 @@ export default function AdminConsole({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
+
+  const [idPhotoUrl, setIdPhotoUrl] = useState<string | null>(null);
+  const [loadingIdPhoto, setLoadingIdPhoto] = useState(false);
+  const [idPhotoError, setIdPhotoError] = useState('');
+  const [zoomedIdPhoto, setZoomedIdPhoto] = useState(false);
 
   const fetchAuthStatus = useCallback(async () => {
     setAuthStatus((prev) => ({ ...prev, loading: true }));
@@ -178,9 +191,56 @@ export default function AdminConsole({
       setDraftThirdAccount(selectedApp.thirdAppAccount);
       setDraftThirdPassword(selectedApp.thirdAppTempPassword);
       setDraftNote(selectedApp.specialistNote);
+      setDraftAssignedDistricts(selectedApp.assignedDistricts ?? []);
       setConfirmDeleteId(null);
     }
   }, [selectedApp]);
+
+  useEffect(() => {
+    setZoomedIdPhoto(false);
+    setIdPhotoError('');
+    if (!selectedApp || !selectedApp.hasIdPhoto || !adminToken) {
+      setIdPhotoUrl(null);
+      setLoadingIdPhoto(false);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setLoadingIdPhoto(true);
+    setIdPhotoUrl(null);
+
+    fetch(`/api/admin/applications/${encodeURIComponent(selectedApp.id)}/id-photo`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          onSetAdminToken(null);
+          throw new Error('登入已過期，請重新登入。');
+        }
+        if (!res.ok) {
+          throw new Error('無法讀取身份證相片。');
+        }
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setIdPhotoUrl(objectUrl);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setIdPhotoError(err instanceof Error ? err.message : '無法讀取身份證相片。');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingIdPhoto(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [selectedApp, adminToken, onSetAdminToken]);
 
   const metrics = useMemo(() => {
     return {
@@ -198,7 +258,20 @@ export default function AdminConsole({
       if (statusFilter !== 'all' && app.status !== statusFilter) return false;
       if (vehicleFilter !== 'all' && app.vehicleType !== vehicleFilter) return false;
       if (!q) return true;
-      const fields = [app.id, app.driverName, app.phone, app.licensePlate, app.fleetName, app.pddUid];
+      const fields = [
+        app.id,
+        app.driverName,
+        app.phone,
+        app.secondaryPhone ?? '',
+        app.licensePlate,
+        app.fleetName,
+        app.pddUid,
+        app.idNumber ?? '',
+        app.bankName ?? '',
+        app.bankAccountName ?? '',
+        ...(app.familiarDistricts ?? []),
+        ...(app.assignedDistricts ?? []),
+      ];
       return fields.some((f) => f.toLowerCase().replace(/\s+/g, '').includes(q));
     });
   }, [applications, searchQuery, statusFilter, vehicleFilter]);
@@ -266,6 +339,7 @@ export default function AdminConsole({
           thirdAppAccount: draftThirdAccount.trim(),
           thirdAppTempPassword: draftThirdPassword.trim(),
           specialistNote: draftNote.trim(),
+          assignedDistricts: draftAssignedDistricts,
         }),
       });
       const payload = (await res.json()) as {
@@ -554,6 +628,19 @@ export default function AdminConsole({
               >
                 <Download className="h-3.5 w-3.5" />
                 匯出 CSV
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  exportApplicationsExcel(filteredApps);
+                  onNotify(`已匯出 ${filteredApps.length} 筆案件 Excel（.xlsx）報表。`, 'success');
+                }}
+                disabled={filteredApps.length === 0}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#15803D] bg-[#F0FDF4] px-3 text-xs font-semibold text-[#166534] hover:bg-[#DCFCE7] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                匯出 Excel
               </button>
             </>
           )}
@@ -860,7 +947,7 @@ export default function AdminConsole({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜尋姓名、車牌、UID、車隊或案件編號…"
+                placeholder="搜尋姓名、車牌、UID、車隊、行政區或案件編號…"
                 className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
               />
             </div>
@@ -975,9 +1062,18 @@ export default function AdminConsole({
                             </td>
                             <td className="px-4 py-3">
                               <p className="text-sm text-slate-800">{app.vehicleType}</p>
-                              <p className="max-w-[140px] truncate text-xs text-slate-500">
+                              <p className="max-w-[160px] truncate text-xs text-slate-500">
                                 {app.fleetName}
                               </p>
+                              {app.assignedDistricts && app.assignedDistricts.length > 0 ? (
+                                <p className="max-w-[160px] truncate text-[11px] font-medium text-[#0057C2]">
+                                  負責：{app.assignedDistricts.join('、')}
+                                </p>
+                              ) : app.familiarDistricts && app.familiarDistricts.length > 0 ? (
+                                <p className="max-w-[160px] truncate text-[11px] text-slate-400">
+                                  熟悉：{app.familiarDistricts.join('、')}
+                                </p>
+                              ) : null}
                             </td>
                             <td className="px-4 py-3 font-mono text-sm font-medium text-slate-900 tabular-nums">
                               {app.pddUid}
@@ -1025,9 +1121,114 @@ export default function AdminConsole({
                       <span className="font-mono tabular-nums">{selectedApp.licensePlate}</span>
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      {selectedApp.fleetName} · {selectedApp.vehicleType} ·{' '}
-                      <span className="font-mono tabular-nums">{selectedApp.phone}</span>
+                      {selectedApp.affiliationType
+                        ? `${AFFILIATION_LABELS[selectedApp.affiliationType]}${
+                            selectedApp.affiliationType === 'fleet' && selectedApp.fleetName
+                              ? `（${selectedApp.fleetName}）`
+                              : ''
+                          }`
+                        : selectedApp.fleetName}{' '}
+                      · {selectedApp.vehicleType}
                     </p>
+                    <p className="mt-1 text-xs text-slate-700">
+                      主要：<span className="font-mono font-medium tabular-nums">{selectedApp.phone}</span>
+                      {selectedApp.secondaryPhone ? (
+                        <>
+                          {' '}· 副：
+                          <span className="font-mono font-medium tabular-nums">
+                            {selectedApp.secondaryPhone}
+                          </span>
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+
+                  {/* Settlement & Bank Info */}
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">服務費結算方式</span>
+                      <span className="font-semibold text-[#0F2D59]">
+                        {selectedApp.settlementMethod
+                          ? SETTLEMENT_LABELS[selectedApp.settlementMethod]
+                          : selectedApp.fleetName === '個人'
+                            ? '未指定'
+                            : SETTLEMENT_LABELS.fleet_managed}
+                      </span>
+                    </div>
+                    {selectedApp.settlementMethod === 'bank_transfer' && (
+                      <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">銀行名稱</span>
+                          <span className="font-medium text-slate-900">{selectedApp.bankName || '—'}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">戶口名稱</span>
+                          <span className="font-medium text-slate-900">
+                            {selectedApp.bankAccountName || '—'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">戶口號碼</span>
+                          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                            {selectedApp.bankAccountNumber || '—'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Familiar & Assigned Districts */}
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-center gap-1.5 font-semibold text-[#0F2D59]">
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span>行政區資料</span>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">司機熟悉的行政區</p>
+                      <p className="mt-0.5 font-medium text-slate-900">
+                        {selectedApp.familiarDistricts && selectedApp.familiarDistricts.length > 0
+                          ? selectedApp.familiarDistricts.join('、')
+                          : '司機未填寫'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* ID Number & Authenticated ID Photo */}
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F2D59]">
+                        <IdCard className="h-3.5 w-3.5" />
+                        <span>身份證資料</span>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {selectedApp.idNumber || '未填寫'}
+                      </span>
+                    </div>
+
+                    {selectedApp.hasIdPhoto ? (
+                      loadingIdPhoto ? (
+                        <p className="text-xs text-slate-500">正在安全載入證件相片…</p>
+                      ) : idPhotoError ? (
+                        <p className="text-xs text-[#C2410C]">{idPhotoError}</p>
+                      ) : idPhotoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setZoomedIdPhoto(true)}
+                          className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-white hover:border-[#0057C2] cursor-zoom-in"
+                        >
+                          <img
+                            src={idPhotoUrl}
+                            alt={`${selectedApp.driverName} 的身份證相片`}
+                            className="h-36 w-full object-contain bg-white"
+                          />
+                          <span className="block border-t border-slate-100 py-1 text-[11px] font-medium text-[#0057C2]">
+                            點擊放大檢視
+                          </span>
+                        </button>
+                      ) : null
+                    ) : (
+                      <p className="text-xs text-slate-400">未上傳身份證相片</p>
+                    )}
                   </div>
 
                   <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
@@ -1066,6 +1267,18 @@ export default function AdminConsole({
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div>
+                      <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                        現時司機負責的行政區（選填，可多選）
+                      </p>
+                      <DistrictMultiSelect
+                        selected={draftAssignedDistricts}
+                        onChange={setDraftAssignedDistricts}
+                        compact
+                        emptyHint="尚未指派負責行政區（選填）"
+                      />
                     </div>
 
                     {secondAppConfig.enabled && (
@@ -1187,6 +1400,39 @@ export default function AdminConsole({
             </aside>
           </div>
         </>
+      )}
+      {zoomedIdPhoto && idPhotoUrl && selectedApp && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${selectedApp.driverName} 身份證相片`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+          onClick={() => setZoomedIdPhoto(false)}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white p-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-[#0F2D59]">
+                {selectedApp.driverName} · 身份證相片（
+                <span className="font-mono tabular-nums">{selectedApp.idNumber || '未填寫'}</span>）
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomedIdPhoto(false)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                關閉
+              </button>
+            </div>
+            <img
+              src={idPhotoUrl}
+              alt={`${selectedApp.driverName} 的身份證相片`}
+              className="mx-auto max-h-[78vh] w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
+            />
+          </div>
+        </div>
       )}
     </section>
   );

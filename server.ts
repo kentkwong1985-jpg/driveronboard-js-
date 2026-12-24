@@ -18,12 +18,36 @@ const MIN_PASSWORD_LENGTH = 6;
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const DB_FILE_PATH = path.resolve(DATA_DIR, 'store.json');
-if (!DB_FILE_PATH.startsWith(DATA_DIR + path.sep)) {
+const ID_PHOTOS_DIR = path.resolve(DATA_DIR, 'id_photos');
+if (!DB_FILE_PATH.startsWith(DATA_DIR + path.sep) || !ID_PHOTOS_DIR.startsWith(DATA_DIR + path.sep)) {
   throw new Error('Invalid DATA_DIR path configuration.');
 }
 
+const MAX_ID_PHOTO_BYTES = 1024 * 1024; // 1 MB exact server limit
 const VALID_VEHICLE_TYPES = new Set(['Van', '5.5噸', '9噸']);
 const VALID_STATUSES = new Set(['pending_review', 'uid_issue', 'ready_to_provision', 'completed']);
+const VALID_AFFILIATION_TYPES = new Set(['personal', 'fleet']);
+const VALID_SETTLEMENT_METHODS = new Set(['cheque', 'bank_transfer', 'fleet_managed']);
+const VALID_HK_DISTRICTS = new Set([
+  '中西區',
+  '灣仔區',
+  '東區',
+  '南區',
+  '油尖旺區',
+  '深水埗區',
+  '九龍城區',
+  '黃大仙區',
+  '觀塘區',
+  '葵青區',
+  '荃灣區',
+  '屯門區',
+  '元朗區',
+  '北區',
+  '大埔區',
+  '沙田區',
+  '西貢區',
+  '離島區',
+]);
 
 const HKZM_APP_DEFAULT_URL =
   'https://express.bascglb.com/upload//app/96ec6f166806acc3b779151c35ee9573.apk';
@@ -46,8 +70,18 @@ interface DriverApplication {
   updatedAt: string;
   driverName: string;
   phone: string;
+  secondaryPhone?: string;
   licensePlate: string;
+  affiliationType?: 'personal' | 'fleet';
   fleetName: string;
+  settlementMethod?: 'cheque' | 'bank_transfer' | 'fleet_managed';
+  bankName?: string;
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  idNumber?: string;
+  idPhotoFileName?: string;
+  familiarDistricts?: string[];
+  assignedDistricts?: string[];
   vehicleType: 'Van' | '5.5噸' | '9噸';
   emailOrPhoneConfirmed: boolean;
   pddUid: string;
@@ -208,8 +242,122 @@ function sanitizeText(input: unknown, maxLen: number): string {
   return input.trim().slice(0, maxLen);
 }
 
+function sanitizeDistrictList(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (VALID_HK_DISTRICTS.has(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
 function normalizeForMatch(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function maskIdNumber(idNumber?: string): string {
+  const clean = (idNumber ?? '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '****';
+  return `${clean.slice(0, 3)}${'*'.repeat(Math.max(2, clean.length - 5))}${clean.slice(-2)}`;
+}
+
+function maskBankNumber(accountNumber?: string): string {
+  const clean = (accountNumber ?? '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '****';
+  return `****${clean.slice(-4)}`;
+}
+
+function sanitizePublicApplication(app: DriverApplication) {
+  const { idPhotoFileName, ...rest } = app;
+  return {
+    ...rest,
+    idNumber: maskIdNumber(app.idNumber),
+    bankAccountNumber: maskBankNumber(app.bankAccountNumber),
+    hasIdPhoto: Boolean(idPhotoFileName),
+  };
+}
+
+function sanitizeAdminApplication(app: DriverApplication) {
+  const { idPhotoFileName, ...rest } = app;
+  return {
+    ...rest,
+    hasIdPhoto: Boolean(idPhotoFileName),
+  };
+}
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+function validateAndDecodeIdPhoto(dataUrl: unknown): { buffer: Buffer; ext: 'jpg' | 'png' | 'webp' } | null {
+  if (typeof dataUrl !== 'string') return null;
+  const match = dataUrl.trim().match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+
+  const declaredMime = match[1];
+  const base64Body = match[2].replace(/\s+/g, '');
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(base64Body, 'base64');
+  } catch {
+    return null;
+  }
+
+  if (buffer.length === 0 || buffer.length > MAX_ID_PHOTO_BYTES) return null;
+
+  const isJpeg =
+    buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+  const isWebp =
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (declaredMime === 'image/jpeg' && isJpeg) return { buffer, ext: 'jpg' };
+  if (declaredMime === 'image/png' && isPng) return { buffer, ext: 'png' };
+  if (declaredMime === 'image/webp' && isWebp) return { buffer, ext: 'webp' };
+  return null;
+}
+
+async function saveIdPhotoFile(buffer: Buffer, ext: 'jpg' | 'png' | 'webp'): Promise<string> {
+  await fsp.mkdir(ID_PHOTOS_DIR, { recursive: true });
+  const fileName = `${crypto.randomUUID()}.${ext}`;
+  const targetPath = path.resolve(ID_PHOTOS_DIR, fileName);
+  if (!targetPath.startsWith(ID_PHOTOS_DIR + path.sep)) {
+    throw new Error('Invalid ID photo path.');
+  }
+  await fsp.writeFile(targetPath, buffer, { mode: 0o600 });
+  return fileName;
+}
+
+async function deleteIdPhotoFile(fileName?: string): Promise<void> {
+  if (!fileName || path.basename(fileName) !== fileName) return;
+  const targetPath = path.resolve(ID_PHOTOS_DIR, fileName);
+  if (!targetPath.startsWith(ID_PHOTOS_DIR + path.sep)) return;
+  try {
+    await fsp.unlink(targetPath);
+  } catch {
+    // ignore missing file
+  }
 }
 
 function generateServerCaseId(existing: DriverApplication[]): string {
@@ -351,7 +499,7 @@ async function startServer() {
   await ensureStoreLoaded();
 
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -378,8 +526,43 @@ async function startServer() {
 
     const driverName = sanitizeText(body.driverName, 80);
     const phone = sanitizeText(body.phone, 32);
+    const secondaryPhone = sanitizeText(body.secondaryPhone, 32);
     const licensePlate = sanitizeText(body.licensePlate, 32).toUpperCase();
-    const fleetName = sanitizeText(body.fleetName, 80);
+    const affiliationTypeRaw = typeof body.affiliationType === 'string' ? body.affiliationType : 'personal';
+    const affiliationType = VALID_AFFILIATION_TYPES.has(affiliationTypeRaw)
+      ? (affiliationTypeRaw as 'personal' | 'fleet')
+      : 'personal';
+    const rawFleetName = sanitizeText(body.fleetName, 80);
+    const fleetName = affiliationType === 'personal' ? '個人' : rawFleetName;
+
+    const settlementRaw =
+      typeof body.settlementMethod === 'string'
+        ? body.settlementMethod
+        : affiliationType === 'fleet'
+          ? 'fleet_managed'
+          : '';
+    const settlementMethod =
+      affiliationType === 'fleet'
+        ? 'fleet_managed'
+        : VALID_SETTLEMENT_METHODS.has(settlementRaw) && settlementRaw !== 'fleet_managed'
+          ? (settlementRaw as 'cheque' | 'bank_transfer')
+          : null;
+
+    const bankName =
+      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
+        ? sanitizeText(body.bankName, 80)
+        : '';
+    const bankAccountName =
+      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
+        ? sanitizeText(body.bankAccountName, 100)
+        : '';
+    const bankAccountNumber =
+      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
+        ? sanitizeText(body.bankAccountNumber, 64)
+        : '';
+
+    const idNumber = sanitizeText(body.idNumber, 32).toUpperCase();
+    const familiarDistricts = sanitizeDistrictList(body.familiarDistricts);
     const vehicleType = typeof body.vehicleType === 'string' ? body.vehicleType : '';
     const pddUid = sanitizeText(body.pddUid, 32).replace(/\D+/g, '');
     const emailOrPhoneConfirmed = body.emailOrPhoneConfirmed === true;
@@ -394,8 +577,31 @@ async function startServer() {
       res.status(400).json({ error: '請輸入正確的拼多多商家版純數字帳戶 UID。' });
       return;
     }
-    if (!driverName || !phone || phone.replace(/\D+/g, '').length < 8 || !licensePlate || !fleetName) {
-      res.status(400).json({ error: '請完整填寫司機姓名、聯絡電話、車牌號碼與車隊名字。' });
+    if (!driverName || !phone || phone.replace(/\D+/g, '').length < 8 || !licensePlate) {
+      res.status(400).json({ error: '請完整填寫司機姓名、主要聯絡號碼與車牌號碼。' });
+      return;
+    }
+    if (secondaryPhone && secondaryPhone.replace(/\D+/g, '').length < 8) {
+      res.status(400).json({ error: '副聯絡號碼格式不正確，若不填寫請留空。' });
+      return;
+    }
+    if (affiliationType === 'fleet' && !fleetName) {
+      res.status(400).json({ error: '選擇「車隊」時請輸入所屬車隊名稱。' });
+      return;
+    }
+    if (!settlementMethod) {
+      res.status(400).json({ error: '請選擇服務費結算方式（現金票或銀行過帳）。' });
+      return;
+    }
+    if (
+      settlementMethod === 'bank_transfer' &&
+      (!bankName || !bankAccountName || !bankAccountNumber)
+    ) {
+      res.status(400).json({ error: '選擇銀行過帳時，請完整填寫銀行名稱、戶口名稱與戶口號碼。' });
+      return;
+    }
+    if (!idNumber || idNumber.replace(/[^A-Z0-9]/g, '').length < 6) {
+      res.status(400).json({ error: '請輸入有效的身份證號碼。' });
       return;
     }
     if (!VALID_VEHICLE_TYPES.has(vehicleType)) {
@@ -412,6 +618,16 @@ async function startServer() {
       return;
     }
 
+    const decodedPhoto = validateAndDecodeIdPhoto(body.idPhotoDataUrl);
+    if (!decodedPhoto) {
+      res.status(400).json({
+        error: '請上傳有效的身份證相片（JPG、PNG 或 WebP），檔案大小必須在 1 MB 以內。',
+      });
+      return;
+    }
+
+    const savedPhotoFileName = await saveIdPhotoFile(decodedPhoto.buffer, decodedPhoto.ext);
+
     const now = new Date().toISOString();
     const newApp: DriverApplication = {
       id: generateServerCaseId(store.applications),
@@ -419,8 +635,18 @@ async function startServer() {
       updatedAt: now,
       driverName,
       phone,
+      secondaryPhone,
       licensePlate,
+      affiliationType,
       fleetName,
+      settlementMethod,
+      bankName,
+      bankAccountName,
+      bankAccountNumber,
+      idNumber,
+      idPhotoFileName: savedPhotoFileName,
+      familiarDistricts,
+      assignedDistricts: [],
       vehicleType: vehicleType as DriverApplication['vehicleType'],
       emailOrPhoneConfirmed: true,
       pddUid,
@@ -434,10 +660,15 @@ async function startServer() {
       specialistNote: '',
     };
 
-    store.applications.unshift(newApp);
-    await persistStoreAtomic(store);
+    try {
+      store.applications.unshift(newApp);
+      await persistStoreAtomic(store);
+    } catch (err) {
+      await deleteIdPhotoFile(savedPhotoFileName);
+      throw err;
+    }
 
-    res.status(201).json({ application: newApp });
+    res.status(201).json({ application: sanitizePublicApplication(newApp) });
   });
 
   // Exact-match lookup only so drivers can check their own case without enumerating others
@@ -445,19 +676,22 @@ async function startServer() {
     const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
     const q = normalizeForMatch(rawQ);
     if (q.length < 4) {
-      res.status(400).json({ error: '請輸入完整的案件編號、車牌號碼、聯絡電話或拼多多 UID。' });
+      res.status(400).json({ error: '請輸入完整的案件編號、車牌號碼、主要／副聯絡號碼或拼多多 UID。' });
       return;
     }
 
     const store = await ensureStoreLoaded();
-    const matches = store.applications.filter((app) => {
-      return (
-        normalizeForMatch(app.id) === q ||
-        normalizeForMatch(app.licensePlate) === q ||
-        normalizeForMatch(app.phone) === q ||
-        normalizeForMatch(app.pddUid) === q
-      );
-    });
+    const matches = store.applications
+      .filter((app) => {
+        return (
+          normalizeForMatch(app.id) === q ||
+          normalizeForMatch(app.licensePlate) === q ||
+          normalizeForMatch(app.phone) === q ||
+          (app.secondaryPhone ? normalizeForMatch(app.secondaryPhone) === q : false) ||
+          normalizeForMatch(app.pddUid) === q
+        );
+      })
+      .map(sanitizePublicApplication);
 
     res.json({ applications: matches });
   });
@@ -605,7 +839,35 @@ async function startServer() {
 
   app.get('/api/admin/applications', requireAdminAuth, async (_req, res) => {
     const store = await ensureStoreLoaded();
-    res.json({ applications: store.applications });
+    res.json({ applications: store.applications.map(sanitizeAdminApplication) });
+  });
+
+  app.get('/api/admin/applications/:id/id-photo', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const found = store.applications.find((a) => a.id === id);
+    if (!found || !found.idPhotoFileName || path.basename(found.idPhotoFileName) !== found.idPhotoFileName) {
+      res.status(404).json({ error: '找不到此案件的身份證相片。' });
+      return;
+    }
+
+    const photoPath = path.resolve(ID_PHOTOS_DIR, found.idPhotoFileName);
+    if (!photoPath.startsWith(ID_PHOTOS_DIR + path.sep)) {
+      res.status(400).json({ error: '檔案路徑不合法。' });
+      return;
+    }
+
+    const ext = path.extname(found.idPhotoFileName).slice(1).toLowerCase();
+    const mimeType = IMAGE_MIME_BY_EXT[ext] || 'application/octet-stream';
+    try {
+      const data = await fsp.readFile(photoPath);
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(data);
+    } catch {
+      res.status(404).json({ error: '找不到對應的身份證相片檔案。' });
+    }
   });
 
   app.patch('/api/admin/applications/:id', requireAdminAuth, async (req, res) => {
@@ -624,9 +886,14 @@ async function startServer() {
       return;
     }
 
+    const assignedDistricts = Array.isArray(body.assignedDistricts)
+      ? sanitizeDistrictList(body.assignedDistricts)
+      : store.applications[idx].assignedDistricts ?? [];
+
     const updated: DriverApplication = {
       ...store.applications[idx],
       status: status as DriverApplication['status'],
+      assignedDistricts,
       hkzmAccount: sanitizeText(body.hkzmAccount, 100),
       hkzmTempPassword: sanitizeText(body.hkzmTempPassword, 150),
       thirdAppAccount: sanitizeText(body.thirdAppAccount, 100),
@@ -638,19 +905,20 @@ async function startServer() {
     store.applications[idx] = updated;
     await persistStoreAtomic(store);
 
-    res.json({ application: updated });
+    res.json({ application: sanitizeAdminApplication(updated) });
   });
 
   app.delete('/api/admin/applications/:id', requireAdminAuth, async (req, res) => {
     const id = sanitizeText(req.params.id, 64);
     const store = await ensureStoreLoaded();
-    const prevLen = store.applications.length;
-    store.applications = store.applications.filter((a) => a.id !== id);
-    if (store.applications.length === prevLen) {
+    const target = store.applications.find((a) => a.id === id);
+    if (!target) {
       res.status(404).json({ error: '找不到指定的司機案件。' });
       return;
     }
+    store.applications = store.applications.filter((a) => a.id !== id);
     await persistStoreAtomic(store);
+    await deleteIdPhotoFile(target.idPhotoFileName);
     res.json({ ok: true });
   });
 
@@ -660,7 +928,7 @@ async function startServer() {
     const demos = createDemoApplications().filter((d) => !existingIds.has(d.id));
     store.applications = [...demos, ...store.applications];
     await persistStoreAtomic(store);
-    res.json({ applications: store.applications });
+    res.json({ applications: store.applications.map(sanitizeAdminApplication) });
   });
 
   app.put('/api/admin/config/second-app', requireAdminAuth, async (req, res) => {

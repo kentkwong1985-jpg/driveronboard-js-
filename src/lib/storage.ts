@@ -1,9 +1,12 @@
+import * as XLSX from 'xlsx';
 import {
+  AFFILIATION_LABELS,
   COMPANY_NAME,
   DriverApplication,
   HKZM_APP_DOWNLOAD_URL,
   isAppVisibleToDrivers,
   SecondAppConfig,
+  SETTLEMENT_LABELS,
   STATUS_LABELS,
   THIRD_APP_DEFAULT_DOWNLOAD_URL,
   ThirdAppConfig,
@@ -40,14 +43,31 @@ export function buildDriverSubmissionSummary(
   secondAppConfig: SecondAppConfig = DEFAULT_SECOND_APP_CONFIG,
   thirdAppConfig: ThirdAppConfig = DEFAULT_THIRD_APP_CONFIG
 ): string {
+  const affiliation = app.affiliationType ?? (app.fleetName === '個人' ? 'personal' : 'fleet');
+  const settlementLabel = app.settlementMethod
+    ? SETTLEMENT_LABELS[app.settlementMethod]
+    : affiliation === 'fleet'
+      ? SETTLEMENT_LABELS.fleet_managed
+      : '未指定';
+
   const lines = [
     `【${COMPANY_NAME}】司機入職資料登記`,
     `案件編號：${app.id}`,
     `司機姓名：${app.driverName}`,
-    `聯絡電話：${app.phone}`,
+    `主要聯絡號碼：${app.phone}`,
+    ...(app.secondaryPhone ? [`副聯絡號碼：${app.secondaryPhone}`] : []),
     `車牌號碼：${app.licensePlate}`,
-    `車隊名字：${app.fleetName}`,
+    `所屬類別：${AFFILIATION_LABELS[affiliation]}${affiliation === 'fleet' && app.fleetName ? `（${app.fleetName}）` : ''}`,
     `車輛類型：${app.vehicleType}`,
+    ...(app.familiarDistricts && app.familiarDistricts.length > 0
+      ? [`熟悉的行政區：${app.familiarDistricts.join('、')}`]
+      : []),
+    `結算方式：${settlementLabel}`,
+    ...(app.settlementMethod === 'bank_transfer' && app.bankName
+      ? [`過帳銀行：${app.bankName}（${app.bankAccountName || ''}）`]
+      : []),
+    ...(app.idNumber ? [`身份證號碼：${app.idNumber}`] : []),
+    `身份證相片：${app.hasIdPhoto ? '已上傳' : '未上傳'}`,
     `拼多多商家版 UID：${app.pddUid}`,
     `電郵／號碼確認：已確認使用未註冊過的新號碼`,
   ];
@@ -99,40 +119,81 @@ export function buildAccountReadyMessage(
   return lines.join('\n');
 }
 
+const EXPORT_HEADERS = [
+  '案件編號',
+  '提交時間',
+  '狀態',
+  '司機姓名',
+  '主要聯絡號碼',
+  '副聯絡號碼',
+  '車牌',
+  '個人／車隊',
+  '車隊名字',
+  '車輛類型',
+  '熟悉的行政區',
+  '現時負責行政區',
+  '服務費結算方式',
+  '銀行名稱',
+  '戶口名稱',
+  '戶口號碼',
+  '身份證號碼',
+  '身份證相片',
+  '拼多多UID',
+  '港珠澳快運帳號',
+  '第3個App帳號',
+  '專員備註',
+];
+
+function neutralizeSpreadsheetCell(value: string): string {
+  const str = value ?? '';
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
+function buildExportRows(apps: DriverApplication[]): string[][] {
+  return apps.map((app) => {
+    const affiliation = app.affiliationType ?? (app.fleetName === '個人' ? 'personal' : 'fleet');
+    const settlement = app.settlementMethod
+      ? SETTLEMENT_LABELS[app.settlementMethod]
+      : affiliation === 'fleet'
+        ? SETTLEMENT_LABELS.fleet_managed
+        : '';
+
+    return [
+      app.id,
+      formatDateTime(app.createdAt),
+      STATUS_LABELS[app.status],
+      app.driverName,
+      app.phone,
+      app.secondaryPhone ?? '',
+      app.licensePlate,
+      AFFILIATION_LABELS[affiliation],
+      app.fleetName,
+      app.vehicleType,
+      (app.familiarDistricts ?? []).join('、'),
+      (app.assignedDistricts ?? []).join('、'),
+      settlement,
+      app.bankName ?? '',
+      app.bankAccountName ?? '',
+      app.bankAccountNumber ?? '',
+      app.idNumber ?? '',
+      app.hasIdPhoto ? '已上傳' : '未上傳',
+      app.pddUid,
+      app.hkzmAccount,
+      app.thirdAppAccount,
+      app.specialistNote,
+    ];
+  });
+}
+
 export function exportApplicationsCsv(apps: DriverApplication[]): void {
-  const headers = [
-    '案件編號',
-    '提交時間',
-    '狀態',
-    '司機姓名',
-    '聯絡電話',
-    '車牌',
-    '車隊名字',
-    '車輛類型',
-    '拼多多UID',
-    '港珠澳快運帳號',
-    '第3個App帳號',
-    '專員備註',
-  ];
+  const rows = buildExportRows(apps);
+  const escapeCsv = (value: string) => {
+    const neutralized = neutralizeSpreadsheetCell(value);
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
 
-  const escapeCsv = (value: string) => `"${(value ?? '').replace(/"/g, '""')}"`;
-
-  const rows = apps.map((app) => [
-    app.id,
-    formatDateTime(app.createdAt),
-    STATUS_LABELS[app.status],
-    app.driverName,
-    app.phone,
-    app.licensePlate,
-    app.fleetName,
-    app.vehicleType,
-    app.pddUid,
-    app.hkzmAccount,
-    app.thirdAppAccount,
-    app.specialistNote,
-  ]);
-
-  const csvContent = '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\n');
+  const csvContent =
+    '\uFEFF' + [EXPORT_HEADERS, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -142,6 +203,40 @@ export function exportApplicationsCsv(apps: DriverApplication[]): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function exportApplicationsExcel(apps: DriverApplication[]): void {
+  const rows = buildExportRows(apps).map((row) => row.map(neutralizeSpreadsheetCell));
+  const aoa = [EXPORT_HEADERS, ...rows];
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+
+  // Force every cell to string type so phone numbers, UIDs, and bank accounts never lose leading zeros or trigger formulas.
+  const range = XLSX.utils.decode_range(worksheet['!ref'] || 'A1');
+  for (let r = range.s.r; r <= range.e.r; r += 1) {
+    for (let c = range.s.c; c <= range.e.c; c += 1) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = worksheet[addr];
+      if (cell) {
+        cell.t = 's';
+      }
+    }
+  }
+
+  // Reasonable column widths for readability (Traditional Chinese chars count roughly double width).
+  const visualLen = (text: string) =>
+    Array.from(text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+
+  worksheet['!cols'] = EXPORT_HEADERS.map((header, colIdx) => {
+    const maxLen = rows.reduce(
+      (max, row) => Math.max(max, visualLen(row[colIdx] ?? '')),
+      visualLen(header)
+    );
+    return { wch: Math.min(48, Math.max(12, maxLen + 2)) };
+  });
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, '司機入職清單');
+  XLSX.writeFile(workbook, `忠迅物流_司機入職清單_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

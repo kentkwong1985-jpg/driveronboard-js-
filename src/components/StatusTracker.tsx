@@ -119,7 +119,7 @@ export default function StatusTracker({
           查詢帳號開通進度與登入資料
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          請輸入完整的案件編號、車牌號碼、聯絡電話或拼多多 UID，即時查看審核狀態與
+          請輸入完整的案件編號、車牌號碼、主要／副聯絡號碼或拼多多 UID，即時查看審核狀態與
           {[
             secondAppConfig.enabled ? secondAppConfig.name : '',
             showThirdApp ? thirdAppConfig.name : '',
@@ -212,6 +212,14 @@ export default function StatusTracker({
                         {app.pddUid}
                       </span>
                     </p>
+                    {app.assignedDistricts && app.assignedDistricts.length > 0 && (
+                      <p className="mt-1 text-xs text-slate-600">
+                        負責行政區：
+                        <span className="font-medium text-[#0F2D59]">
+                          {app.assignedDistricts.join('、')}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="text-left sm:text-right shrink-0">

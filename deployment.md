@@ -10,8 +10,8 @@
 - **前端建置**：Vite 打包至 `dist/` 目錄，並將 `public/assets/aistudio/` 靜態圖片（公司 Logo 與拼多多教學截圖）一併輸出。
 - **執行埠號**：`3002`（程式預設 `3000`，VPS 透過 `.env` 與 PM2 設為 `PORT=3002`；建議僅監聽內網，對外由 Nginx 處理 80/443 HTTPS）。
 - **資料儲存與跨裝置同步**：
-  > 系統已啟用伺服器端資料儲存（預設位於 `data/store.json`，權限 `600`，採原子性寫入），所有司機手機提交的入職案件與專員修改的第 3 個 App 設定會**即時跨裝置同步**。
-  > 更新程式碼或重啟 PM2 時請務必**保留 `data/` 目錄**；同時建議搭配定期 VPS 備份與專員後台「匯出 CSV」雙重留存。
+  > 系統已啟用伺服器端資料儲存（預設位於 `data/store.json` 與 `data/id_photos/`，權限 `600`，採原子性寫入），所有司機手機提交的入職案件、壓縮身份證相片與 App 設定會**即時跨裝置同步**。
+  > 更新程式碼或重啟 PM2 時請務必**保留整個 `data/` 目錄**；同時建議搭配定期 VPS 備份與專員後台「匯出 CSV」雙重留存。
 
 ---
 
@@ -403,10 +403,10 @@ pm2 restart zhongxun-onboarding --update-env
 
 ### 6.1 司機入職資料備份
 
-系統已將所有司機入職案件與第 3 個 App 設定保存在伺服器端的 **`/var/www/zhongxun-onboarding/data/store.json`**：
-1. 下方 `zhongxun-backup.sh` 會自動把 `data/store.json` 一併打包備份，無需額外設定資料庫。
-2. 建議專員仍可**定期**登入「專員後台 → 申請案件 → 匯出 CSV」留存報表備查，方便 Excel 檢視與對帳。
-3. **更新注意事項**：若透過 ZIP 覆蓋更新程式碼，切勿刪除或覆蓋伺服器原有的 `data/` 目錄。
+系統已將所有司機入職案件與 App 下載設定保存在 **`/var/www/zhongxun-onboarding/data/store.json`**，並將壓縮後的司機身份證相片（1 MB 內）私人保存於 **`/var/www/zhongxun-onboarding/data/id_photos/`**（不對外直接公開，僅限專員登入後透過驗證介面檢視）：
+1. 下方 `zhongxun-backup.sh` 會自動把整個 `data/` 目錄（包含 `store.json` 與 `id_photos/`）一併打包備份，無需額外設定資料庫。
+2. 建議專員仍可**定期**登入「專員後台 → 申請案件 → 匯出 CSV」留存文字報表備查，方便 Excel 檢視與對帳（注意：CSV 不包含證件相片，相片需以 `data/id_photos/` 備份為準）。
+3. **更新注意事項**：若透過 ZIP 覆蓋更新程式碼，切勿刪除或覆蓋伺服器原有的 `data/` 目錄（含 `store.json` 與 `id_photos/`）。
 
 ### 6.2 伺服器自動化每日備份腳本（`backup.sh`）
 

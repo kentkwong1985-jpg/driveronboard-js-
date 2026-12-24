@@ -8,16 +8,28 @@ import {
   ClipboardPaste,
   Download,
   ExternalLink,
+  IdCard,
+  MapPin,
   Smartphone,
+  Trash2,
   Truck,
+  Upload,
 } from 'lucide-react';
-import { useState } from 'react';
+import { ChangeEvent, useRef, useState } from 'react';
+import DistrictMultiSelect from './DistrictMultiSelect';
+import {
+  CompressedImageResult,
+  compressImageToUnder1Mb,
+  formatFileSize,
+} from '../lib/imageCompress';
 import {
   buildDriverSubmissionSummary,
   copyToClipboard,
   readFromClipboard,
 } from '../lib/storage';
 import {
+  AFFILIATION_LABELS,
+  AffiliationType,
   COMPANY_LOGO_SRC,
   COMPANY_NAME,
   DriverApplication,
@@ -27,6 +39,9 @@ import {
   PDD_REGISTER_ENTRY_IMG_SRC,
   PDD_REGISTER_FORM_IMG_SRC,
   SecondAppConfig,
+  SETTLEMENT_LABELS,
+  SettlementMethod,
+  SubmitApplicationPayload,
   ThirdAppConfig,
   UID_EXAMPLE_IMG_SRC,
   VEHICLE_DESCRIPTIONS,
@@ -37,17 +52,7 @@ import {
 interface DriverWizardProps {
   secondAppConfig: SecondAppConfig;
   thirdAppConfig: ThirdAppConfig;
-  onSubmitApplication: (payload: {
-    driverName: string;
-    phone: string;
-    licensePlate: string;
-    fleetName: string;
-    vehicleType: VehicleType;
-    emailOrPhoneConfirmed: boolean;
-    pddUid: string;
-    hkzmAppDownloadedConfirmed: boolean;
-    thirdAppConfirmed: boolean;
-  }) => Promise<DriverApplication | null>;
+  onSubmitApplication: (payload: SubmitApplicationPayload) => Promise<DriverApplication | null>;
   onGoToStatus: (query: string) => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -84,9 +89,21 @@ export default function DriverWizard({
   // Step 3 state
   const [driverName, setDriverName] = useState('');
   const [phone, setPhone] = useState('');
+  const [secondaryPhone, setSecondaryPhone] = useState('');
   const [licensePlate, setLicensePlate] = useState('');
+  const [affiliationType, setAffiliationType] = useState<AffiliationType>('personal');
   const [fleetName, setFleetName] = useState('');
+  const [settlementMethod, setSettlementMethod] = useState<SettlementMethod>('cheque');
+  const [bankName, setBankName] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [idNumber, setIdNumber] = useState('');
+  const [idPhoto, setIdPhoto] = useState<CompressedImageResult | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const idPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
   const [vehicleType, setVehicleType] = useState<VehicleType>('Van');
+  const [familiarDistricts, setFamiliarDistricts] = useState<string[]>([]);
   const [hkzmAppDownloadedConfirmed, setHkzmAppDownloadedConfirmed] = useState(false);
   const [thirdAppConfirmed, setThirdAppConfirmed] = useState(false);
   const [step3Errors, setStep3Errors] = useState<Record<string, string>>({});
@@ -118,6 +135,25 @@ export default function DriverWizard({
     onNotify(ok ? `已複製${label}下載連結` : '複製失敗，請手動選取。', ok ? 'success' : 'error');
   };
 
+  const handleIdPhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingPhoto(true);
+    setStep3Errors((prev) => ({ ...prev, idPhoto: '' }));
+    try {
+      const compressed = await compressImageToUnder1Mb(file);
+      setIdPhoto(compressed);
+      onNotify(`身份證相片已自動壓縮至 ${formatFileSize(compressed.compressedBytes)}`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '處理相片失敗，請重新選擇圖片。';
+      setStep3Errors((prev) => ({ ...prev, idPhoto: msg }));
+      onNotify(msg, 'error');
+    } finally {
+      setCompressingPhoto(false);
+      if (idPhotoInputRef.current) idPhotoInputRef.current.value = '';
+    }
+  };
+
   const handleStep1Next = () => {
     if (!emailOrPhoneConfirmed) {
       setStep1Error('請先勾選確認您使用的電郵／電話號碼以往未曾註冊過拼多多商家版。');
@@ -144,10 +180,31 @@ export default function DriverWizard({
     const errors: Record<string, string> = {};
     if (!driverName.trim()) errors.driverName = '請輸入司機姓名。';
     if (!phone.trim() || phone.replace(/\D+/g, '').length < 8) {
-      errors.phone = '請輸入有效的香港或內地聯絡電話。';
+      errors.phone = '請輸入有效的香港或內地主要聯絡號碼。';
+    }
+    if (secondaryPhone.trim() && secondaryPhone.replace(/\D+/g, '').length < 8) {
+      errors.secondaryPhone = '副聯絡號碼格式不正確，若不填寫請留空。';
     }
     if (!licensePlate.trim()) errors.licensePlate = '請輸入車牌號碼（例如 VG 8821）。';
-    if (!fleetName.trim()) errors.fleetName = '請輸入所屬車隊名字（若無可填「獨立個體司機」）。';
+    if (affiliationType === 'fleet' && !fleetName.trim()) {
+      errors.fleetName = '請輸入所屬車隊名稱。';
+    }
+    if (affiliationType === 'personal') {
+      if (settlementMethod !== 'cheque' && settlementMethod !== 'bank_transfer') {
+        errors.settlementMethod = '請選擇服務費結算方式（現金票或銀行過帳）。';
+      }
+      if (settlementMethod === 'bank_transfer') {
+        if (!bankName.trim()) errors.bankName = '請輸入銀行名稱。';
+        if (!bankAccountName.trim()) errors.bankAccountName = '請輸入戶口名稱（收款人姓名）。';
+        if (!bankAccountNumber.trim()) errors.bankAccountNumber = '請輸入戶口號碼。';
+      }
+    }
+    if (!idNumber.trim() || idNumber.trim().replace(/[^A-Za-z0-9]/g, '').length < 6) {
+      errors.idNumber = '請輸入有效的身份證號碼。';
+    }
+    if (!idPhoto) {
+      errors.idPhoto = '請上傳身份證相片（系統會自動壓縮至 1 MB 以內）。';
+    }
     if (secondAppConfig.enabled && !hkzmAppDownloadedConfirmed) {
       errors.hkzmApp = `請勾選確認已下載並安裝「${secondAppConfig.name}」。`;
     }
@@ -162,15 +219,35 @@ export default function DriverWizard({
   };
 
   const handleFinalSubmit = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || !idPhoto) return;
     setIsSubmitting(true);
     try {
       const cleanUid = pddUid.replace(/\D+/g, '');
+      const effectiveSettlement: SettlementMethod =
+        affiliationType === 'fleet' ? 'fleet_managed' : settlementMethod;
       const created = await onSubmitApplication({
         driverName: driverName.trim(),
         phone: phone.trim(),
+        secondaryPhone: secondaryPhone.trim(),
         licensePlate: licensePlate.trim().toUpperCase(),
-        fleetName: fleetName.trim(),
+        affiliationType,
+        fleetName: affiliationType === 'personal' ? '個人' : fleetName.trim(),
+        settlementMethod: effectiveSettlement,
+        bankName:
+          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+            ? bankName.trim()
+            : '',
+        bankAccountName:
+          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+            ? bankAccountName.trim()
+            : '',
+        bankAccountNumber:
+          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+            ? bankAccountNumber.trim()
+            : '',
+        idNumber: idNumber.trim().toUpperCase(),
+        idPhotoDataUrl: idPhoto.dataUrl,
+        familiarDistricts,
         vehicleType,
         emailOrPhoneConfirmed,
         pddUid: cleanUid,
@@ -197,9 +274,18 @@ export default function DriverWizard({
     setStep2Error('');
     setDriverName('');
     setPhone('');
+    setSecondaryPhone('');
     setLicensePlate('');
+    setAffiliationType('personal');
     setFleetName('');
+    setSettlementMethod('cheque');
+    setBankName('');
+    setBankAccountName('');
+    setBankAccountNumber('');
+    setIdNumber('');
+    setIdPhoto(null);
     setVehicleType('Van');
+    setFamiliarDistricts([]);
     setHkzmAppDownloadedConfirmed(false);
     setThirdAppConfirmed(false);
     setStep3Errors({});
@@ -880,26 +966,6 @@ export default function DriverWizard({
                   </div>
 
                   <div>
-                    <label htmlFor="driver-phone" className="block text-sm font-semibold text-slate-900">
-                      聯絡電話（WhatsApp） *
-                    </label>
-                    <input
-                      id="driver-phone"
-                      type="tel"
-                      placeholder="例如：9123 4567"
-                      value={phone}
-                      onChange={(e) => {
-                        setPhone(e.target.value);
-                        setStep3Errors((prev) => ({ ...prev, phone: '' }));
-                      }}
-                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2] tabular-nums"
-                    />
-                    {step3Errors.phone && (
-                      <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.phone}</p>
-                    )}
-                  </div>
-
-                  <div>
                     <label htmlFor="license-plate" className="block text-sm font-semibold text-slate-900">
                       車牌號碼 *
                     </label>
@@ -920,24 +986,214 @@ export default function DriverWizard({
                   </div>
 
                   <div>
-                    <label htmlFor="fleet-name" className="block text-sm font-semibold text-slate-900">
-                      車隊名字 *
+                    <label htmlFor="driver-phone" className="block text-sm font-semibold text-slate-900">
+                      主要聯絡號碼（WhatsApp） *
                     </label>
                     <input
-                      id="fleet-name"
-                      type="text"
-                      placeholder="例如：迅達車隊（或填獨立個體司機）"
-                      value={fleetName}
+                      id="driver-phone"
+                      type="tel"
+                      placeholder="例如：9123 4567"
+                      value={phone}
                       onChange={(e) => {
-                        setFleetName(e.target.value);
-                        setStep3Errors((prev) => ({ ...prev, fleetName: '' }));
+                        setPhone(e.target.value);
+                        setStep3Errors((prev) => ({ ...prev, phone: '' }));
                       }}
-                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
+                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2] tabular-nums"
                     />
-                    {step3Errors.fleetName && (
-                      <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.fleetName}</p>
+                    {step3Errors.phone && (
+                      <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.phone}</p>
                     )}
                   </div>
+
+                  <div>
+                    <label htmlFor="driver-secondary-phone" className="block text-sm font-semibold text-slate-900">
+                      副聯絡號碼（選填）
+                    </label>
+                    <input
+                      id="driver-secondary-phone"
+                      type="tel"
+                      placeholder="如有備用電話可填寫"
+                      value={secondaryPhone}
+                      onChange={(e) => {
+                        setSecondaryPhone(e.target.value);
+                        setStep3Errors((prev) => ({ ...prev, secondaryPhone: '' }));
+                      }}
+                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2] tabular-nums"
+                    />
+                    {step3Errors.secondaryPhone && (
+                      <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.secondaryPhone}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Personal vs Fleet selector */}
+                <div className="mt-6">
+                  <p className="text-sm font-semibold text-slate-900">個人／車隊 *</p>
+                  <div className="mt-2.5 grid grid-cols-2 gap-3">
+                    {(['personal', 'fleet'] as AffiliationType[]).map((type) => {
+                      const selected = affiliationType === type;
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          onClick={() => {
+                            setAffiliationType(type);
+                            if (type === 'personal' && settlementMethod === 'fleet_managed') {
+                              setSettlementMethod('cheque');
+                            }
+                            setStep3Errors((prev) => ({
+                              ...prev,
+                              fleetName: '',
+                              settlementMethod: '',
+                              bankName: '',
+                              bankAccountName: '',
+                              bankAccountNumber: '',
+                            }));
+                          }}
+                          className={`flex h-12 items-center justify-center rounded-xl border px-4 text-sm font-semibold transition-colors cursor-pointer ${
+                            selected
+                              ? 'border-[#0057C2] bg-[#EFF6FF] text-[#0057C2]'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          {AFFILIATION_LABELS[type]}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {affiliationType === 'fleet' && (
+                    <div className="mt-4">
+                      <label htmlFor="fleet-name" className="block text-sm font-semibold text-slate-900">
+                        車隊名稱 *
+                      </label>
+                      <input
+                        id="fleet-name"
+                        type="text"
+                        placeholder="請輸入所屬車隊名稱"
+                        value={fleetName}
+                        onChange={(e) => {
+                          setFleetName(e.target.value);
+                          setStep3Errors((prev) => ({ ...prev, fleetName: '' }));
+                        }}
+                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
+                      />
+                      {step3Errors.fleetName && (
+                        <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.fleetName}</p>
+                      )}
+                      <p className="mt-1.5 text-xs text-slate-500">
+                        選擇「車隊」時，服務費將由所屬車隊統一結算。
+                      </p>
+                    </div>
+                  )}
+
+                  {affiliationType === 'personal' && (
+                    <div className="mt-5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
+                      <p className="text-sm font-semibold text-[#0F2D59]">服務費結算方式 *</p>
+                      <div className="mt-2.5 grid grid-cols-2 gap-3">
+                        {(['cheque', 'bank_transfer'] as const).map((method) => {
+                          const selected = settlementMethod === method;
+                          return (
+                            <button
+                              key={method}
+                              type="button"
+                              onClick={() => {
+                                setSettlementMethod(method);
+                                setStep3Errors((prev) => ({
+                                  ...prev,
+                                  settlementMethod: '',
+                                  bankName: '',
+                                  bankAccountName: '',
+                                  bankAccountNumber: '',
+                                }));
+                              }}
+                              className={`flex h-11 items-center justify-center rounded-lg border px-4 text-sm font-semibold transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-[#0057C2] bg-[#EFF6FF] text-[#0057C2]'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                              }`}
+                            >
+                              {SETTLEMENT_LABELS[method]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {step3Errors.settlementMethod && (
+                        <p className="mt-2 text-xs font-medium text-[#C2410C]">
+                          {step3Errors.settlementMethod}
+                        </p>
+                      )}
+
+                      {settlementMethod === 'bank_transfer' && (
+                        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="bank-name" className="block text-xs font-semibold text-slate-900">
+                              銀行名稱 *
+                            </label>
+                            <input
+                              id="bank-name"
+                              type="text"
+                              placeholder="例如：匯豐銀行 / 中銀香港"
+                              value={bankName}
+                              onChange={(e) => {
+                                setBankName(e.target.value);
+                                setStep3Errors((prev) => ({ ...prev, bankName: '' }));
+                              }}
+                              className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
+                            />
+                            {step3Errors.bankName && (
+                              <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.bankName}</p>
+                            )}
+                          </div>
+
+                          <div>
+                            <label htmlFor="bank-account-name" className="block text-xs font-semibold text-slate-900">
+                              戶口名稱（收款人姓名） *
+                            </label>
+                            <input
+                              id="bank-account-name"
+                              type="text"
+                              placeholder="例如：CHAN TAI MAN"
+                              value={bankAccountName}
+                              onChange={(e) => {
+                                setBankAccountName(e.target.value);
+                                setStep3Errors((prev) => ({ ...prev, bankAccountName: '' }));
+                              }}
+                              className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0057C2]"
+                            />
+                            {step3Errors.bankAccountName && (
+                              <p className="mt-1 text-xs font-medium text-[#C2410C]">
+                                {step3Errors.bankAccountName}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label htmlFor="bank-account-number" className="block text-xs font-semibold text-slate-900">
+                              戶口號碼 *
+                            </label>
+                            <input
+                              id="bank-account-number"
+                              type="text"
+                              inputMode="text"
+                              placeholder="例如：123-456789-001"
+                              value={bankAccountNumber}
+                              onChange={(e) => {
+                                setBankAccountNumber(e.target.value);
+                                setStep3Errors((prev) => ({ ...prev, bankAccountNumber: '' }));
+                              }}
+                              className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2] tabular-nums"
+                            />
+                            {step3Errors.bankAccountNumber && (
+                              <p className="mt-1 text-xs font-medium text-[#C2410C]">
+                                {step3Errors.bankAccountNumber}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Vehicle type selector */}
@@ -972,6 +1228,131 @@ export default function DriverWizard({
                     })}
                   </div>
                 </div>
+
+                {/* Familiar Districts (optional multi-select) */}
+                <div className="mt-7 border-t border-slate-200 pt-6">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
+                    <MapPin className="h-4 w-4" />
+                    <span>配送經驗（選填）</span>
+                  </div>
+                  <h3 className="mt-1 text-base font-bold text-[#0F2D59]">
+                    熟悉的行政區（選填，可多選）
+                  </h3>
+                  <p className="mt-1 mb-3.5 text-xs leading-relaxed text-slate-600">
+                    請勾選您熟悉派送的香港行政區（可複選或整區全選），方便專員安排合適路線；若暫不選擇可直接跳過。
+                  </p>
+                  <DistrictMultiSelect
+                    selected={familiarDistricts}
+                    onChange={setFamiliarDistricts}
+                    emptyHint="尚未選擇熟悉的行政區（選填）"
+                  />
+                </div>
+
+                {/* ID Number & Compressed ID Photo Upload */}
+                <div className="mt-7 border-t border-slate-200 pt-6">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0057C2]">
+                    <IdCard className="h-4 w-4" />
+                    <span>身份核實資料</span>
+                  </div>
+                  <h3 className="mt-1 text-base font-bold text-[#0F2D59]">身份證號碼與相片上傳</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    相片會於手機自動壓縮至 1 MB 以內並安全保存於伺服器，僅供{COMPANY_NAME}專員核對身份及開戶使用，不會於公開查詢頁面顯示。
+                  </p>
+
+                  <div className="mt-4 space-y-4">
+                    <div>
+                      <label htmlFor="id-number" className="block text-sm font-semibold text-slate-900">
+                        身份證號碼 *
+                      </label>
+                      <input
+                        id="id-number"
+                        type="text"
+                        placeholder="例如：A123456(7)"
+                        value={idNumber}
+                        onChange={(e) => {
+                          setIdNumber(e.target.value.toUpperCase());
+                          setStep3Errors((prev) => ({ ...prev, idNumber: '' }));
+                        }}
+                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:border-[#0057C2] tabular-nums"
+                      />
+                      {step3Errors.idNumber && (
+                        <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.idNumber}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        身份證相片（自動壓縮至 1 MB 內） *
+                      </p>
+                      <input
+                        ref={idPhotoInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleIdPhotoChange(e)}
+                        className="sr-only"
+                        id="id-photo-input"
+                      />
+
+                      {!idPhoto ? (
+                        <label
+                          htmlFor="id-photo-input"
+                          className="mt-1.5 flex min-h-[120px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-6 text-center transition-colors hover:border-[#0057C2] hover:bg-[#EFF6FF]/60"
+                        >
+                          <Upload className="h-6 w-6 text-[#0057C2]" />
+                          <span className="mt-2 text-sm font-semibold text-slate-900">
+                            {compressingPhoto ? '正在壓縮相片…' : '點擊拍攝或選擇身份證相片'}
+                          </span>
+                          <span className="mt-1 text-xs text-slate-500">
+                            支援 JPG / PNG / WebP，系統會自動壓縮至 1 MB 以內
+                          </span>
+                        </label>
+                      ) : (
+                        <div className="mt-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                            <img
+                              src={idPhoto.dataUrl}
+                              alt="已上傳的身份證相片預覽"
+                              onClick={() =>
+                                setZoomedImg({ src: idPhoto.dataUrl, title: '身份證相片預覽' })
+                              }
+                              className="h-28 w-full cursor-zoom-in rounded-lg border border-slate-200 bg-white object-contain sm:w-44"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="text-sm font-semibold text-[#15803D]">
+                                相片已準備就緒（已壓縮至 1 MB 內）
+                              </p>
+                              <p className="font-mono text-xs text-slate-600 tabular-nums">
+                                原始 {formatFileSize(idPhoto.originalBytes)} → 上傳{' '}
+                                {formatFileSize(idPhoto.compressedBytes)}（{idPhoto.width} ×{' '}
+                                {idPhoto.height}）
+                              </p>
+                              <div className="flex flex-wrap gap-2 pt-2">
+                                <label
+                                  htmlFor="id-photo-input"
+                                  className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  重新選擇
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => setIdPhoto(null)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#C2410C] hover:bg-[#FFF7ED] cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  移除
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {step3Errors.idPhoto && (
+                        <p className="mt-1.5 text-xs font-medium text-[#C2410C]">{step3Errors.idPhoto}</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
@@ -985,8 +1366,9 @@ export default function DriverWizard({
                 </button>
                 <button
                   type="button"
+                  disabled={compressingPhoto}
                   onClick={handleStep3Next}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] cursor-pointer"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
                 >
                   下一步：最終核對資料
                   <ArrowRight className="h-4 w-4" />
@@ -1037,9 +1419,17 @@ export default function DriverWizard({
                   <dd className="text-sm font-semibold text-slate-900">{driverName}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">聯絡電話</dt>
+                  <dt className="text-sm text-slate-500">主要聯絡號碼</dt>
                   <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">{phone}</dd>
                 </div>
+                {secondaryPhone.trim() && (
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                    <dt className="text-sm text-slate-500">副聯絡號碼</dt>
+                    <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">
+                      {secondaryPhone}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
                   <dt className="text-sm text-slate-500">車牌號碼</dt>
                   <dd className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
@@ -1047,12 +1437,74 @@ export default function DriverWizard({
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">車隊名字</dt>
-                  <dd className="text-sm font-medium text-slate-900">{fleetName}</dd>
+                  <dt className="text-sm text-slate-500">個人／車隊</dt>
+                  <dd className="text-sm font-medium text-slate-900">
+                    {AFFILIATION_LABELS[affiliationType]}
+                    {affiliationType === 'fleet' && fleetName ? `（${fleetName}）` : ''}
+                  </dd>
                 </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <dt className="text-sm text-slate-500">服務費結算方式</dt>
+                  <dd className="text-sm font-medium text-slate-900">
+                    {affiliationType === 'fleet'
+                      ? SETTLEMENT_LABELS.fleet_managed
+                      : SETTLEMENT_LABELS[settlementMethod]}
+                  </dd>
+                </div>
+                {affiliationType === 'personal' && settlementMethod === 'bank_transfer' && (
+                  <>
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                      <dt className="text-sm text-slate-500">銀行名稱</dt>
+                      <dd className="text-sm font-medium text-slate-900">{bankName}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                      <dt className="text-sm text-slate-500">戶口名稱</dt>
+                      <dd className="text-sm font-medium text-slate-900">{bankAccountName}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                      <dt className="text-sm text-slate-500">戶口號碼</dt>
+                      <dd className="font-mono text-sm font-medium text-slate-900 tabular-nums">
+                        {bankAccountNumber}
+                      </dd>
+                    </div>
+                  </>
+                )}
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
                   <dt className="text-sm text-slate-500">車輛類型</dt>
                   <dd className="text-sm font-semibold text-[#0057C2]">{vehicleType}</dd>
+                </div>
+                <div className="flex items-start justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <dt className="shrink-0 text-sm text-slate-500">熟悉的行政區</dt>
+                  <dd className="text-right text-sm font-medium text-slate-900">
+                    {familiarDistricts.length > 0 ? familiarDistricts.join('、') : '未選擇'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <dt className="text-sm text-slate-500">身份證號碼</dt>
+                  <dd className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                    {idNumber}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                  <dt className="text-sm text-slate-500">身份證相片</dt>
+                  <dd className="flex items-center gap-2 text-sm font-medium text-[#15803D]">
+                    {idPhoto ? (
+                      <>
+                        <span>已壓縮（{formatFileSize(idPhoto.compressedBytes)}）</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomedImg({ src: idPhoto.dataUrl, title: '身份證相片預覽' })
+                          }
+                          className="text-xs font-semibold text-[#0057C2] underline-offset-2 hover:underline cursor-pointer"
+                        >
+                          預覽
+                        </button>
+                      </>
+                    ) : (
+                      '尚未上傳'
+                    )}
+                  </dd>
                 </div>
               </dl>
 

@@ -43,14 +43,71 @@ export const STATUS_ORDER: ApplicationStatus[] = [
   'completed',
 ];
 
+export type AffiliationType = 'personal' | 'fleet';
+
+export const AFFILIATION_LABELS: Record<AffiliationType, string> = {
+  personal: '個人',
+  fleet: '車隊',
+};
+
+export type SettlementMethod = 'cheque' | 'bank_transfer' | 'fleet_managed';
+
+export const SETTLEMENT_LABELS: Record<SettlementMethod, string> = {
+  cheque: '現金票',
+  bank_transfer: '銀行過帳',
+  fleet_managed: '由車隊統一結算',
+};
+
+export interface DistrictGroup {
+  region: string;
+  districts: readonly string[];
+}
+
+export const HK_DISTRICT_GROUPS: readonly DistrictGroup[] = [
+  {
+    region: '香港島',
+    districts: ['中西區', '灣仔區', '東區', '南區'],
+  },
+  {
+    region: '九龍',
+    districts: ['油尖旺區', '深水埗區', '九龍城區', '黃大仙區', '觀塘區'],
+  },
+  {
+    region: '新界',
+    districts: [
+      '葵青區',
+      '荃灣區',
+      '屯門區',
+      '元朗區',
+      '北區',
+      '大埔區',
+      '沙田區',
+      '西貢區',
+      '離島區',
+    ],
+  },
+];
+
+export const HK_DISTRICTS: readonly string[] = HK_DISTRICT_GROUPS.flatMap((g) => g.districts);
+
 export interface DriverApplication {
   id: string;
   createdAt: string;
   updatedAt: string;
   driverName: string;
   phone: string;
+  secondaryPhone?: string;
   licensePlate: string;
+  affiliationType?: AffiliationType;
   fleetName: string;
+  settlementMethod?: SettlementMethod;
+  bankName?: string;
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  idNumber?: string;
+  hasIdPhoto?: boolean;
+  familiarDistricts?: string[];
+  assignedDistricts?: string[];
   vehicleType: VehicleType;
   emailOrPhoneConfirmed: boolean;
   pddUid: string;
@@ -62,6 +119,27 @@ export interface DriverApplication {
   thirdAppAccount: string;
   thirdAppTempPassword: string;
   specialistNote: string;
+}
+
+export interface SubmitApplicationPayload {
+  driverName: string;
+  phone: string;
+  secondaryPhone: string;
+  licensePlate: string;
+  affiliationType: AffiliationType;
+  fleetName: string;
+  settlementMethod: SettlementMethod;
+  bankName: string;
+  bankAccountName: string;
+  bankAccountNumber: string;
+  idNumber: string;
+  idPhotoDataUrl: string;
+  familiarDistricts: string[];
+  vehicleType: VehicleType;
+  emailOrPhoneConfirmed: boolean;
+  pddUid: string;
+  hkzmAppDownloadedConfirmed: boolean;
+  thirdAppConfirmed: boolean;
 }
 
 export interface ManagedAppConfig {
