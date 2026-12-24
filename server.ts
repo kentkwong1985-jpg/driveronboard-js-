@@ -4,6 +4,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import fsp from 'fs/promises';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -31,8 +32,9 @@ if (
 const MAX_ID_PHOTO_BYTES = 1024 * 1024; // 1 MB exact server limit
 const VALID_VEHICLE_TYPES = new Set(['Van', '5.5噸', '9噸']);
 const VALID_STATUSES = new Set(['pending_review', 'uid_issue', 'ready_to_provision', 'completed']);
-const VALID_AFFILIATION_TYPES = new Set(['personal', 'fleet']);
+const VALID_AFFILIATION_TYPES = new Set(['personal', 'company', 'fleet']);
 const VALID_SETTLEMENT_METHODS = new Set(['cheque', 'bank_transfer', 'fleet_managed']);
+const MAX_NOTIFY_RECIPIENTS = 20;
 const VALID_HK_DISTRICTS = new Set([
   '中西區',
   '灣仔區',
@@ -77,7 +79,7 @@ interface DriverApplication {
   phone: string;
   secondaryPhone?: string;
   licensePlate: string;
-  affiliationType?: 'personal' | 'fleet';
+  affiliationType?: 'personal' | 'company' | 'fleet';
   fleetName: string;
   settlementMethod?: 'cheque' | 'bank_transfer' | 'fleet_managed';
   bankName?: string;
@@ -101,10 +103,16 @@ interface DriverApplication {
   specialistNote: string;
 }
 
+interface EmailNotificationConfig {
+  enabled: boolean;
+  recipients: string[];
+}
+
 interface ServerStore {
   applications: DriverApplication[];
   secondAppConfig: ManagedAppConfig;
   thirdAppConfig: ManagedAppConfig;
+  emailNotificationConfig: EmailNotificationConfig;
   claimedPasswordHash: string | null;
 }
 
@@ -190,6 +198,23 @@ async function ensureStoreLoaded(): Promise<ServerStore> {
   try {
     const raw = await fsp.readFile(DB_FILE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<ServerStore>;
+    const rawEnvEmails = parseAndValidateEmailList(process.env.NOTIFY_EMAILS || '').valid;
+    const defaultEmailConfig: EmailNotificationConfig = {
+      enabled: rawEnvEmails.length > 0,
+      recipients: rawEnvEmails,
+    };
+
+    const parsedEmailCfg = parsed.emailNotificationConfig;
+    const emailNotificationConfig: EmailNotificationConfig =
+      parsedEmailCfg && typeof parsedEmailCfg === 'object'
+        ? {
+            enabled: parsedEmailCfg.enabled === true,
+            recipients: parseAndValidateEmailList(
+              Array.isArray(parsedEmailCfg.recipients) ? parsedEmailCfg.recipients : []
+            ).valid,
+          }
+        : defaultEmailConfig;
+
     storeCache = {
       applications: Array.isArray(parsed.applications) ? parsed.applications : [],
       secondAppConfig: {
@@ -204,13 +229,19 @@ async function ensureStoreLoaded(): Promise<ServerStore> {
             ? parsed.thirdAppConfig.visibleToDrivers !== false
             : true,
       },
+      emailNotificationConfig,
       claimedPasswordHash: typeof parsed.claimedPasswordHash === 'string' ? parsed.claimedPasswordHash : null,
     };
   } catch {
+    const rawEnvEmails = parseAndValidateEmailList(process.env.NOTIFY_EMAILS || '').valid;
     storeCache = {
       applications: [],
       secondAppConfig: { ...DEFAULT_SECOND_APP_CONFIG },
       thirdAppConfig: { ...DEFAULT_THIRD_APP_CONFIG },
+      emailNotificationConfig: {
+        enabled: rawEnvEmails.length > 0,
+        recipients: rawEnvEmails,
+      },
       claimedPasswordHash: null,
     };
     await persistStoreAtomic(storeCache);
@@ -265,6 +296,173 @@ function sanitizeDistrictList(input: unknown): string[] {
 
 function normalizeForMatch(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+const AFFILIATION_TEXT: Record<'personal' | 'company' | 'fleet', string> = {
+  personal: '個人',
+  company: '公司車',
+  fleet: '車隊',
+};
+
+const SETTLEMENT_TEXT: Record<'cheque' | 'bank_transfer' | 'fleet_managed', string> = {
+  cheque: '現金票',
+  bank_transfer: '銀行過帳',
+  fleet_managed: '由車隊統一結算',
+};
+
+const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+
+function parseAndValidateEmailList(input: unknown): { valid: string[]; invalid: string[] } {
+  const parts: string[] = [];
+  if (typeof input === 'string') {
+    for (const part of input.split(/[,;\n\r\s]+/)) {
+      const trimmed = part.trim();
+      if (trimmed) parts.push(trimmed);
+    }
+  } else if (Array.isArray(input)) {
+    for (const item of input) {
+      if (typeof item !== 'string') continue;
+      for (const part of item.split(/[,;\n\r\s]+/)) {
+        const trimmed = part.trim();
+        if (trimmed) parts.push(trimmed);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of parts) {
+    const email = raw.toLowerCase();
+    if (/[\r\n]/.test(email) || email.length > 254 || !EMAIL_REGEX.test(email)) {
+      invalid.push(raw);
+      continue;
+    }
+    if (!seen.has(email) && valid.length < MAX_NOTIFY_RECIPIENTS) {
+      seen.add(email);
+      valid.push(email);
+    }
+  }
+  return { valid, invalid };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getSmtpConfig() {
+  const host = process.env.SMTP_HOST?.trim() || '';
+  const port = Number(process.env.SMTP_PORT) || 465;
+  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secure = secureEnv ? secureEnv === 'true' || secureEnv === '1' : port === 465;
+  const user = process.env.SMTP_USER?.trim() || '';
+  const pass = process.env.SMTP_PASS || '';
+  const from = process.env.SMTP_FROM?.trim() || user;
+  const configured = Boolean(host && from && (!user || pass));
+  return { host, port, secure, user, pass, from, configured };
+}
+
+async function sendSmtpMail(options: {
+  to: string[];
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<void> {
+  const smtp = getSmtpConfig();
+  if (!smtp.configured) {
+    throw new Error('伺服器尚未設定 SMTP 郵件參數。');
+  }
+  const transporter = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure,
+    ...(smtp.user ? { auth: { user: smtp.user, pass: smtp.pass } } : {}),
+  });
+  await transporter.sendMail({
+    from: smtp.from,
+    to: options.to.join(', '),
+    subject: options.subject,
+    text: options.text,
+    html: options.html,
+  });
+}
+
+async function notifyNewApplicationByEmail(
+  app: DriverApplication,
+  config: EmailNotificationConfig
+): Promise<void> {
+  if (!config.enabled || config.recipients.length === 0) return;
+  if (!getSmtpConfig().configured) return;
+
+  const affiliation = app.affiliationType ?? 'personal';
+  const affiliationDisplay =
+    affiliation === 'fleet' && app.fleetName
+      ? `${AFFILIATION_TEXT.fleet}（${app.fleetName}）`
+      : AFFILIATION_TEXT[affiliation];
+  const settlementDisplay = app.settlementMethod ? SETTLEMENT_TEXT[app.settlementMethod] : '未指定';
+  const maskedId = maskIdNumber(app.idNumber) || '未填寫';
+  const maskedBank = maskBankNumber(app.bankAccountNumber);
+  const districts =
+    app.familiarDistricts && app.familiarDistricts.length > 0
+      ? app.familiarDistricts.join('、')
+      : '未填寫';
+
+  const rows: [string, string][] = [
+    ['案件編號', app.id],
+    ['司機姓名', app.driverName],
+    ['主要聯絡號碼', app.phone],
+    ...(app.secondaryPhone ? [['副聯絡號碼', app.secondaryPhone] as [string, string]] : []),
+    ['車牌號碼', app.licensePlate],
+    ['所屬類別', affiliationDisplay],
+    ['車輛類型', app.vehicleType],
+    ['服務費結算方式', settlementDisplay],
+    ...(app.settlementMethod === 'bank_transfer'
+      ? [
+          ['銀行名稱', app.bankName || '—'] as [string, string],
+          ['戶口名稱', app.bankAccountName || '—'] as [string, string],
+          ['戶口號碼（遮罩）', maskedBank || '—'] as [string, string],
+          ['銀行咭相片', app.bankCardPhotoFileName ? '已上傳（請登入後台檢視）' : '未上傳'] as [
+            string,
+            string,
+          ],
+        ]
+      : []),
+    ['熟悉的行政區', districts],
+    ['身份證號碼（遮罩）', maskedId],
+    ['身份證相片', app.idPhotoFileName ? '已上傳（請登入後台檢視）' : '未上傳'],
+    ['拼多多商家版 UID', app.pddUid],
+    ['提交時間', app.createdAt],
+  ];
+
+  const subject = `【忠迅物流】新司機入職登記：${app.driverName}（${app.licensePlate} / ${app.id}）`;
+  const text = [
+    '忠迅物流有限公司｜新司機入職通知',
+    '',
+    ...rows.map(([label, value]) => `${label}：${value}`),
+    '',
+    '為保障私隱，身份證相片、銀行咭相片與完整號碼不會於電郵內附上，請登入專員後台審核及檢視。',
+  ].join('\n');
+
+  const htmlRows = rows
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;font-size:13px;white-space:nowrap;">${escapeHtml(label)}</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:600;">${escapeHtml(value)}</td></tr>`
+    )
+    .join('');
+
+  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;color:#0f172a;">
+    <h2 style="margin:0 0 12px;color:#0f2d59;font-size:18px;">忠迅物流有限公司｜新司機入職登記通知</h2>
+    <p style="margin:0 0 16px;font-size:13px;color:#475569;">系統已收到一筆新的司機入職登記，摘要如下：</p>
+    <table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">${htmlRows}</table>
+    <p style="margin:16px 0 0;font-size:12px;color:#64748b;">為保障司機個人資料，電郵已遮罩證件與銀行號碼且不包含相片附件，請登入專員後台檢視完整資料並開通帳戶。</p>
+  </div>`;
+
+  await sendSmtpMail({ to: config.recipients, subject, text, html });
 }
 
 function maskIdNumber(idNumber?: string): string {
@@ -570,10 +768,15 @@ async function startServer() {
     const licensePlate = sanitizeText(body.licensePlate, 32).toUpperCase();
     const affiliationTypeRaw = typeof body.affiliationType === 'string' ? body.affiliationType : 'personal';
     const affiliationType = VALID_AFFILIATION_TYPES.has(affiliationTypeRaw)
-      ? (affiliationTypeRaw as 'personal' | 'fleet')
+      ? (affiliationTypeRaw as 'personal' | 'company' | 'fleet')
       : 'personal';
     const rawFleetName = sanitizeText(body.fleetName, 80);
-    const fleetName = affiliationType === 'personal' ? '個人' : rawFleetName;
+    const fleetName =
+      affiliationType === 'personal'
+        ? '個人'
+        : affiliationType === 'company'
+          ? '公司車'
+          : rawFleetName;
 
     const settlementRaw =
       typeof body.settlementMethod === 'string'
@@ -588,18 +791,10 @@ async function startServer() {
           ? (settlementRaw as 'cheque' | 'bank_transfer')
           : null;
 
-    const bankName =
-      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
-        ? sanitizeText(body.bankName, 80)
-        : '';
-    const bankAccountName =
-      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
-        ? sanitizeText(body.bankAccountName, 100)
-        : '';
-    const bankAccountNumber =
-      affiliationType === 'personal' && settlementMethod === 'bank_transfer'
-        ? sanitizeText(body.bankAccountNumber, 64)
-        : '';
+    const isBankTransfer = affiliationType !== 'fleet' && settlementMethod === 'bank_transfer';
+    const bankName = isBankTransfer ? sanitizeText(body.bankName, 80) : '';
+    const bankAccountName = isBankTransfer ? sanitizeText(body.bankAccountName, 100) : '';
+    const bankAccountNumber = isBankTransfer ? sanitizeText(body.bankAccountNumber, 64) : '';
 
     const idNumber = sanitizeText(body.idNumber, 32).toUpperCase();
     const familiarDistricts = sanitizeDistrictList(body.familiarDistricts);
@@ -659,7 +854,7 @@ async function startServer() {
     }
 
     let decodedBankCardPhoto: { buffer: Buffer; ext: 'jpg' | 'png' | 'webp' } | null = null;
-    if (affiliationType === 'personal' && settlementMethod === 'bank_transfer') {
+    if (isBankTransfer) {
       decodedBankCardPhoto = validateAndDecodeIdPhoto(body.bankCardPhotoDataUrl);
       if (!decodedBankCardPhoto) {
         res.status(400).json({
@@ -737,6 +932,11 @@ async function startServer() {
       await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, savedBankCardFileName);
       throw err;
     }
+
+    // Fire-and-forget email notification so SMTP delays/misconfig never break driver submission
+    void notifyNewApplicationByEmail(newApp, store.emailNotificationConfig).catch((err) => {
+      console.error('Failed to send new application email notification:', err instanceof Error ? err.message : err);
+    });
 
     res.status(201).json({ application: sanitizePublicApplication(newApp) });
   });
@@ -955,12 +1155,22 @@ async function startServer() {
     const affiliationTypeRaw =
       typeof body.affiliationType === 'string'
         ? body.affiliationType
-        : existing.affiliationType ?? (existing.fleetName === '個人' ? 'personal' : 'fleet');
+        : existing.affiliationType ??
+          (existing.fleetName === '個人'
+            ? 'personal'
+            : existing.fleetName === '公司車'
+              ? 'company'
+              : 'fleet');
     const affiliationType = VALID_AFFILIATION_TYPES.has(affiliationTypeRaw)
-      ? (affiliationTypeRaw as 'personal' | 'fleet')
+      ? (affiliationTypeRaw as 'personal' | 'company' | 'fleet')
       : 'personal';
     const rawFleetName = sanitizeText(body.fleetName, 80);
-    const fleetName = affiliationType === 'personal' ? '個人' : rawFleetName;
+    const fleetName =
+      affiliationType === 'personal'
+        ? '個人'
+        : affiliationType === 'company'
+          ? '公司車'
+          : rawFleetName;
 
     const settlementRaw =
       typeof body.settlementMethod === 'string'
@@ -975,7 +1185,7 @@ async function startServer() {
           ? (settlementRaw as 'cheque' | 'bank_transfer')
           : null;
 
-    const isBankTransfer = affiliationType === 'personal' && settlementMethod === 'bank_transfer';
+    const isBankTransfer = affiliationType !== 'fleet' && settlementMethod === 'bank_transfer';
     const bankName = isBankTransfer ? sanitizeText(body.bankName, 80) : '';
     const bankAccountName = isBankTransfer ? sanitizeText(body.bankAccountName, 100) : '';
     const bankAccountNumber = isBankTransfer ? sanitizeText(body.bankAccountNumber, 64) : '';
@@ -1239,6 +1449,85 @@ async function startServer() {
     store.thirdAppConfig = updated;
     await persistStoreAtomic(store);
     res.json({ thirdAppConfig: updated });
+  });
+
+  app.get('/api/admin/config/email-notifications', requireAdminAuth, async (_req, res) => {
+    const store = await ensureStoreLoaded();
+    const smtp = getSmtpConfig();
+    res.json({
+      emailNotificationConfig: store.emailNotificationConfig,
+      smtpConfigured: smtp.configured,
+      fromAddress: smtp.from,
+    });
+  });
+
+  app.put('/api/admin/config/email-notifications', requireAdminAuth, async (req, res) => {
+    const body = req.body ?? {};
+    const { valid, invalid } = parseAndValidateEmailList(body.recipients);
+    if (invalid.length > 0) {
+      res.status(400).json({ error: `以下電郵格式不正確：${invalid.slice(0, 5).join(', ')}` });
+      return;
+    }
+    const enabled = body.enabled === true;
+    if (enabled && valid.length === 0) {
+      res.status(400).json({ error: '啟用電郵通知時，請至少輸入一個有效的收件電郵地址。' });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    store.emailNotificationConfig = {
+      enabled,
+      recipients: valid,
+    };
+    await persistStoreAtomic(store);
+    const smtp = getSmtpConfig();
+    res.json({
+      emailNotificationConfig: store.emailNotificationConfig,
+      smtpConfigured: smtp.configured,
+      fromAddress: smtp.from,
+    });
+  });
+
+  app.post('/api/admin/config/email-notifications/test', requireAdminAuth, async (req, res) => {
+    const smtp = getSmtpConfig();
+    if (!smtp.configured) {
+      res.status(400).json({
+        error: '伺服器尚未設定 SMTP 郵件參數（請在 .env 設定 SMTP_HOST、SMTP_PORT、SMTP_USER、SMTP_PASS 後重啟服務）。',
+      });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const rawRecipients =
+      req.body && req.body.recipients !== undefined
+        ? req.body.recipients
+        : store.emailNotificationConfig.recipients;
+    const { valid, invalid } = parseAndValidateEmailList(rawRecipients);
+    if (invalid.length > 0) {
+      res.status(400).json({ error: `以下電郵格式不正確：${invalid.slice(0, 5).join(', ')}` });
+      return;
+    }
+    if (valid.length === 0) {
+      res.status(400).json({ error: '請先填寫至少一個有效的收件電郵地址。' });
+      return;
+    }
+
+    try {
+      await sendSmtpMail({
+        to: valid,
+        subject: '【忠迅物流】司機入職平台電郵通知測試',
+        text: '您好！這是一封來自忠迅物流司機入職平台的測試電郵。收到此信代表 SMTP 通知設定已正常運作。',
+        html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;color:#0f172a;">
+          <h3 style="margin:0 0 8px;color:#0f2d59;">忠迅物流有限公司｜測試電郵</h3>
+          <p style="margin:0;font-size:13px;color:#475569;">您好！收到此信代表司機入職平台的 SMTP 電郵通知設定已正常運作。往後司機完成登記後，系統會自動寄送摘要通知至指定電郵。</p>
+        </div>`,
+      });
+      res.json({ ok: true, sentTo: valid });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SMTP 寄信失敗。';
+      console.error('Test email failed:', msg);
+      res.status(502).json({ error: `測試電郵寄送失敗，請檢查 .env 的 SMTP 設定（${msg}）。` });
+    }
   });
 
   // ===== Static Assets / Vite =====

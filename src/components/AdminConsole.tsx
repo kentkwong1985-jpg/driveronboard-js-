@@ -6,10 +6,12 @@ import {
   IdCard,
   KeyRound,
   LogOut,
+  Mail,
   MapPin,
   Pencil,
   RefreshCw,
   Search,
+  Send,
   Settings2,
   Trash2,
 } from 'lucide-react';
@@ -26,6 +28,8 @@ import {
   ApplicationStatus,
   COMPANY_NAME,
   DriverApplication,
+  EmailNotificationConfig,
+  inferAffiliationType,
   SecondAppConfig,
   SETTLEMENT_LABELS,
   STATUS_LABELS,
@@ -49,7 +53,7 @@ interface AdminConsoleProps {
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-type AdminTab = 'applications' | 'app_configs' | 'security';
+type AdminTab = 'applications' | 'app_configs' | 'notifications' | 'security';
 type StatusFilter = 'all' | ApplicationStatus;
 type VehicleFilter = 'all' | VehicleType;
 
@@ -96,6 +100,14 @@ export default function AdminConsole({
 
   const [app2Draft, setApp2Draft] = useState<SecondAppConfig>(secondAppConfig);
   const [app3Draft, setApp3Draft] = useState<ThirdAppConfig>(thirdAppConfig);
+
+  const [emailEnabledDraft, setEmailEnabledDraft] = useState(false);
+  const [emailRecipientsText, setEmailRecipientsText] = useState('');
+  const [smtpConfigured, setSmtpConfigured] = useState(false);
+  const [smtpFromAddress, setSmtpFromAddress] = useState('');
+  const [loadingEmailCfg, setLoadingEmailCfg] = useState(false);
+  const [savingEmailCfg, setSavingEmailCfg] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -173,6 +185,37 @@ export default function AdminConsole({
     [onNotify, onSetAdminToken]
   );
 
+  const loadEmailNotificationConfig = useCallback(
+    async (token: string) => {
+      setLoadingEmailCfg(true);
+      try {
+        const res = await fetch('/api/admin/config/email-notifications', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          onSetAdminToken(null);
+          return;
+        }
+        const payload = (await res.json()) as {
+          emailNotificationConfig?: EmailNotificationConfig;
+          smtpConfigured?: boolean;
+          fromAddress?: string;
+        };
+        if (res.ok && payload.emailNotificationConfig) {
+          setEmailEnabledDraft(payload.emailNotificationConfig.enabled);
+          setEmailRecipientsText(payload.emailNotificationConfig.recipients.join('\n'));
+          setSmtpConfigured(Boolean(payload.smtpConfigured));
+          setSmtpFromAddress(payload.fromAddress || '');
+        }
+      } catch {
+        // leave current draft intact on transient error
+      } finally {
+        setLoadingEmailCfg(false);
+      }
+    },
+    [onSetAdminToken]
+  );
+
   useEffect(() => {
     void fetchAuthStatus();
   }, [fetchAuthStatus]);
@@ -180,11 +223,12 @@ export default function AdminConsole({
   useEffect(() => {
     if (adminToken) {
       void loadServerApplications(adminToken);
+      void loadEmailNotificationConfig(adminToken);
     } else {
       setApplications([]);
       setSelectedId(null);
     }
-  }, [adminToken, loadServerApplications]);
+  }, [adminToken, loadServerApplications, loadEmailNotificationConfig]);
 
   useEffect(() => {
     setApp2Draft(secondAppConfig);
@@ -619,6 +663,94 @@ export default function AdminConsole({
     }
   };
 
+  const parsedRecipientsPreview = useMemo(() => {
+    return emailRecipientsText
+      .split(/[,;\n\r\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }, [emailRecipientsText]);
+
+  const handleSaveEmailConfig = async () => {
+    if (!adminToken) return;
+    setSavingEmailCfg(true);
+    try {
+      const res = await fetch('/api/admin/config/email-notifications', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          enabled: emailEnabledDraft,
+          recipients: emailRecipientsText,
+        }),
+      });
+      const payload = (await res.json()) as {
+        emailNotificationConfig?: EmailNotificationConfig;
+        smtpConfigured?: boolean;
+        fromAddress?: string;
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.emailNotificationConfig) {
+        onNotify(payload.error || '儲存電郵通知設定失敗。', 'error');
+        return;
+      }
+      setEmailEnabledDraft(payload.emailNotificationConfig.enabled);
+      setEmailRecipientsText(payload.emailNotificationConfig.recipients.join('\n'));
+      setSmtpConfigured(Boolean(payload.smtpConfigured));
+      setSmtpFromAddress(payload.fromAddress || '');
+      onNotify(
+        payload.emailNotificationConfig.enabled
+          ? `已啟用並儲存 ${payload.emailNotificationConfig.recipients.length} 個通知電郵。`
+          : '已儲存並關閉電郵通知。',
+        'success'
+      );
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    } finally {
+      setSavingEmailCfg(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!adminToken) return;
+    setTestingEmail(true);
+    try {
+      const res = await fetch('/api/admin/config/email-notifications/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ recipients: emailRecipientsText }),
+      });
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        sentTo?: string[];
+        error?: string;
+      };
+      if (res.status === 401) {
+        onSetAdminToken(null);
+        onNotify('登入已過期，請重新登入。', 'info');
+        return;
+      }
+      if (!res.ok || !payload.ok) {
+        onNotify(payload.error || '寄送測試電郵失敗。', 'error');
+        return;
+      }
+      onNotify(`已寄送測試電郵至：${(payload.sentTo ?? []).join('、')}`, 'success');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   const handleCopyUid = async (uid: string) => {
     const ok = await copyToClipboard(uid);
     onNotify(ok ? `已複製拼多多 UID：${uid}` : '複製失敗', ok ? 'success' : 'error');
@@ -708,6 +840,18 @@ export default function AdminConsole({
             </button>
             <button
               type="button"
+              onClick={() => setAdminTab('notifications')}
+              className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                adminTab === 'notifications'
+                  ? 'bg-white text-[#0F2D59] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              電郵通知
+            </button>
+            <button
+              type="button"
               onClick={() => setAdminTab('security')}
               className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 adminTab === 'security'
@@ -770,6 +914,101 @@ export default function AdminConsole({
           </button>
         </div>
       </div>
+
+      {/* Tab: Email Notifications */}
+      {adminTab === 'notifications' && (
+        <div className="max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+          <p className="text-xs font-semibold text-[#0057C2]">自動通知設定</p>
+          <h2 className="mt-1 text-lg font-bold text-[#0F2D59]">新司機登記電郵通知</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+            當司機完成填寫並送出入職資料後，系統可自動寄送一封摘要通知至下方指定的一個或多個電郵地址（為保障私隱，信內會遮罩身份證與銀行號碼且不附帶相片）。
+          </p>
+
+          <div
+            className={`mt-5 rounded-xl border px-4 py-3 text-xs leading-relaxed ${
+              smtpConfigured
+                ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]'
+                : 'border-[#FDBA74] bg-[#FFF7ED] text-[#9A3412]'
+            }`}
+          >
+            {loadingEmailCfg ? (
+              '正在檢查伺服器寄信設定…'
+            ) : smtpConfigured ? (
+              <>
+                伺服器 SMTP 寄信服務已就緒{smtpFromAddress ? `（寄件者：${smtpFromAddress}）` : ''}。
+              </>
+            ) : (
+              <>
+                伺服器尚未設定 SMTP 參數。請於 VPS 的 <span className="font-mono">.env</span>{' '}
+                填入 <span className="font-mono">SMTP_HOST</span>、
+                <span className="font-mono">SMTP_PORT</span>、
+                <span className="font-mono">SMTP_USER</span>、
+                <span className="font-mono">SMTP_PASS</span>（選填{' '}
+                <span className="font-mono">SMTP_FROM</span>）並重啟 PM2 服務後，即可正常寄信。
+              </>
+            )}
+          </div>
+
+          <div className="mt-6 space-y-5">
+            <label className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">啟用新案件電郵通知</p>
+                <p className="text-xs text-slate-500">
+                  開啟後，每當有新司機提交登記，即自動寄信給下方所有指定電郵
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={emailEnabledDraft}
+                onChange={(e) => setEmailEnabledDraft(e.target.checked)}
+                className="h-5 w-5 shrink-0 accent-[#0057C2]"
+              />
+            </label>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="notify-emails" className="block text-sm font-semibold text-slate-900">
+                  收件電郵地址（支援一個或多個）
+                </label>
+                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  已填入 {parsedRecipientsPreview.length} 個
+                </span>
+              </div>
+              <textarea
+                id="notify-emails"
+                rows={4}
+                placeholder={'例如：\nops@company.com\nadmin@company.com'}
+                value={emailRecipientsText}
+                onChange={(e) => setEmailRecipientsText(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs leading-relaxed text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0057C2]"
+              />
+              <p className="mt-1.5 text-xs text-slate-500">
+                可使用逗號（,）、分號（;）或換行分隔多個電郵地址，最多支援 20 個收件電郵。
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2.5 pt-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={testingEmail || !smtpConfigured || parsedRecipientsPreview.length === 0}
+                onClick={() => void handleSendTestEmail()}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                {testingEmail ? '寄送測試中…' : '寄送測試電郵'}
+              </button>
+              <button
+                type="button"
+                disabled={savingEmailCfg}
+                onClick={() => void handleSaveEmailConfig()}
+                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#0057C2] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#00449E] disabled:opacity-60 cursor-pointer"
+              >
+                {savingEmailCfg ? '儲存中…' : '儲存通知設定'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tab: Security */}
       {adminTab === 'security' && (
@@ -1248,13 +1487,12 @@ export default function AdminConsole({
                       </button>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      {selectedApp.affiliationType
-                        ? `${AFFILIATION_LABELS[selectedApp.affiliationType]}${
-                            selectedApp.affiliationType === 'fleet' && selectedApp.fleetName
-                              ? `（${selectedApp.fleetName}）`
-                              : ''
-                          }`
-                        : selectedApp.fleetName}{' '}
+                      {(() => {
+                        const aff = inferAffiliationType(selectedApp);
+                        return aff === 'fleet' && selectedApp.fleetName
+                          ? `${AFFILIATION_LABELS.fleet}（${selectedApp.fleetName}）`
+                          : AFFILIATION_LABELS[aff];
+                      })()}{' '}
                       · {selectedApp.vehicleType}
                     </p>
                     <p className="mt-1 text-xs text-slate-700">
@@ -1277,9 +1515,9 @@ export default function AdminConsole({
                       <span className="font-semibold text-[#0F2D59]">
                         {selectedApp.settlementMethod
                           ? SETTLEMENT_LABELS[selectedApp.settlementMethod]
-                          : selectedApp.fleetName === '個人'
-                            ? '未指定'
-                            : SETTLEMENT_LABELS.fleet_managed}
+                          : inferAffiliationType(selectedApp) === 'fleet'
+                            ? SETTLEMENT_LABELS.fleet_managed
+                            : '未指定'}
                       </span>
                     </div>
                     {selectedApp.settlementMethod === 'bank_transfer' && (

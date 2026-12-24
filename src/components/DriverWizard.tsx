@@ -29,6 +29,7 @@ import {
 } from '../lib/storage';
 import {
   AFFILIATION_LABELS,
+  AFFILIATION_TYPES,
   AffiliationType,
   COMPANY_LOGO_SRC,
   COMPANY_NAME,
@@ -211,7 +212,7 @@ export default function DriverWizard({
     if (affiliationType === 'fleet' && !fleetName.trim()) {
       errors.fleetName = '請輸入所屬車隊名稱。';
     }
-    if (affiliationType === 'personal') {
+    if (affiliationType !== 'fleet') {
       if (settlementMethod !== 'cheque' && settlementMethod !== 'bank_transfer') {
         errors.settlementMethod = '請選擇服務費結算方式（現金票或銀行過帳）。';
       }
@@ -256,22 +257,27 @@ export default function DriverWizard({
         secondaryPhone: secondaryPhone.trim(),
         licensePlate: licensePlate.trim().toUpperCase(),
         affiliationType,
-        fleetName: affiliationType === 'personal' ? '個人' : fleetName.trim(),
+        fleetName:
+          affiliationType === 'personal'
+            ? '個人'
+            : affiliationType === 'company'
+              ? '公司車'
+              : fleetName.trim(),
         settlementMethod: effectiveSettlement,
         bankName:
-          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+          affiliationType !== 'fleet' && effectiveSettlement === 'bank_transfer'
             ? bankName.trim()
             : '',
         bankAccountName:
-          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+          affiliationType !== 'fleet' && effectiveSettlement === 'bank_transfer'
             ? bankAccountName.trim()
             : '',
         bankAccountNumber:
-          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer'
+          affiliationType !== 'fleet' && effectiveSettlement === 'bank_transfer'
             ? bankAccountNumber.trim()
             : '',
         bankCardPhotoDataUrl:
-          affiliationType === 'personal' && effectiveSettlement === 'bank_transfer' && bankCardPhoto
+          affiliationType !== 'fleet' && effectiveSettlement === 'bank_transfer' && bankCardPhoto
             ? bankCardPhoto.dataUrl
             : undefined,
         idNumber: idNumber.trim().toUpperCase(),
@@ -1056,11 +1062,11 @@ export default function DriverWizard({
                   </div>
                 </div>
 
-                {/* Personal vs Fleet selector */}
+                {/* Personal / Company / Fleet selector */}
                 <div className="mt-6">
-                  <p className="text-sm font-semibold text-slate-900">個人／車隊 *</p>
-                  <div className="mt-2.5 grid grid-cols-2 gap-3">
-                    {(['personal', 'fleet'] as AffiliationType[]).map((type) => {
+                  <p className="text-sm font-semibold text-slate-900">個人／公司車／車隊 *</p>
+                  <div className="mt-2.5 grid grid-cols-3 gap-2.5 sm:gap-3">
+                    {AFFILIATION_TYPES.map((type) => {
                       const selected = affiliationType === type;
                       return (
                         <button
@@ -1068,7 +1074,7 @@ export default function DriverWizard({
                           type="button"
                           onClick={() => {
                             setAffiliationType(type);
-                            if (type === 'personal' && settlementMethod === 'fleet_managed') {
+                            if (type !== 'fleet' && settlementMethod === 'fleet_managed') {
                               setSettlementMethod('cheque');
                             }
                             setStep3Errors((prev) => ({
@@ -1117,7 +1123,7 @@ export default function DriverWizard({
                     </div>
                   )}
 
-                  {affiliationType === 'personal' && (
+                  {affiliationType !== 'fleet' && (
                     <div className="mt-5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
                       <p className="text-sm font-semibold text-[#0F2D59]">服務費結算方式 *</p>
                       <div className="mt-2.5 grid grid-cols-2 gap-3">
@@ -1545,7 +1551,7 @@ export default function DriverWizard({
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-                  <dt className="text-sm text-slate-500">個人／車隊</dt>
+                  <dt className="text-sm text-slate-500">個人／公司車／車隊</dt>
                   <dd className="text-sm font-medium text-slate-900">
                     {AFFILIATION_LABELS[affiliationType]}
                     {affiliationType === 'fleet' && fleetName ? `（${fleetName}）` : ''}
@@ -1559,7 +1565,7 @@ export default function DriverWizard({
                       : SETTLEMENT_LABELS[settlementMethod]}
                   </dd>
                 </div>
-                {affiliationType === 'personal' && settlementMethod === 'bank_transfer' && (
+                {affiliationType !== 'fleet' && settlementMethod === 'bank_transfer' && (
                   <>
                     <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
                       <dt className="text-sm text-slate-500">銀行名稱</dt>

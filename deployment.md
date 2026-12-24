@@ -133,6 +133,15 @@ ADMIN_PASSWORD=請更換為您的高強度密碼
 
 # Session 簽章密鑰（建議用 openssl rand -hex 32 產生，重啟後登入狀態不會失效）
 SESSION_SECRET=請更換為隨機64位十六進位字串
+
+# （選填）新司機登記電郵通知 SMTP 設定（收件電郵亦可於專員後台「電郵通知」分頁管理）
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=your-sender@gmail.com
+SMTP_PASS=請填入應用程式專用密碼
+SMTP_FROM=忠迅物流司機平台 <your-sender@gmail.com>
+NOTIFY_EMAILS=ops@company.com,admin@company.com
 EOF
 
 chmod 600 .env

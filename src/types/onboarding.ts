@@ -43,12 +43,25 @@ export const STATUS_ORDER: ApplicationStatus[] = [
   'completed',
 ];
 
-export type AffiliationType = 'personal' | 'fleet';
+export type AffiliationType = 'personal' | 'company' | 'fleet';
+
+export const AFFILIATION_TYPES: readonly AffiliationType[] = ['personal', 'company', 'fleet'];
 
 export const AFFILIATION_LABELS: Record<AffiliationType, string> = {
   personal: '個人',
+  company: '公司車',
   fleet: '車隊',
 };
+
+export function inferAffiliationType(app: {
+  affiliationType?: AffiliationType;
+  fleetName?: string;
+}): AffiliationType {
+  if (app.affiliationType) return app.affiliationType;
+  if (app.fleetName === '個人') return 'personal';
+  if (app.fleetName === '公司車') return 'company';
+  return 'fleet';
+}
 
 export type SettlementMethod = 'cheque' | 'bank_transfer' | 'fleet_managed';
 
@@ -182,6 +195,11 @@ export type ThirdAppConfig = ManagedAppConfig;
 
 export function isAppVisibleToDrivers(config: ManagedAppConfig): boolean {
   return config.enabled && config.visibleToDrivers !== false;
+}
+
+export interface EmailNotificationConfig {
+  enabled: boolean;
+  recipients: string[];
 }
 
 export type AppView = 'onboard' | 'status' | 'guide' | 'admin';

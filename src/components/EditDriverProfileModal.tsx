@@ -7,8 +7,10 @@ import {
 } from '../lib/imageCompress';
 import {
   AFFILIATION_LABELS,
+  AFFILIATION_TYPES,
   AffiliationType,
   DriverApplication,
+  inferAffiliationType,
   SecondAppConfig,
   SETTLEMENT_LABELS,
   SettlementMethod,
@@ -42,8 +44,7 @@ export default function EditDriverProfileModal({
   onSave,
   onNotify,
 }: EditDriverProfileModalProps) {
-  const initialAffiliation: AffiliationType =
-    application.affiliationType ?? (application.fleetName === '個人' ? 'personal' : 'fleet');
+  const initialAffiliation: AffiliationType = inferAffiliationType(application);
   const initialSettlement: SettlementMethod =
     application.settlementMethod ??
     (initialAffiliation === 'fleet' ? 'fleet_managed' : 'cheque');
@@ -155,7 +156,7 @@ export default function EditDriverProfileModal({
     }
     const effectiveSettlement: SettlementMethod =
       affiliationType === 'fleet' ? 'fleet_managed' : settlementMethod;
-    const isBankTransfer = affiliationType === 'personal' && effectiveSettlement === 'bank_transfer';
+    const isBankTransfer = affiliationType !== 'fleet' && effectiveSettlement === 'bank_transfer';
     if (
       isBankTransfer &&
       (!bankName.trim() || !bankAccountName.trim() || !bankAccountNumber.trim())
@@ -178,7 +179,12 @@ export default function EditDriverProfileModal({
       secondaryPhone: secondaryPhone.trim(),
       licensePlate: licensePlate.trim().toUpperCase(),
       affiliationType,
-      fleetName: affiliationType === 'personal' ? '個人' : fleetName.trim(),
+      fleetName:
+        affiliationType === 'personal'
+          ? '個人'
+          : affiliationType === 'company'
+            ? '公司車'
+            : fleetName.trim(),
       settlementMethod: effectiveSettlement,
       bankName: isBankTransfer ? bankName.trim() : '',
       bankAccountName: isBankTransfer ? bankAccountName.trim() : '',
@@ -322,11 +328,11 @@ export default function EditDriverProfileModal({
             <div className="space-y-4 border-t border-slate-100 pt-5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2D59]">
                 <Landmark className="h-4 w-4 text-[#0057C2]" />
-                <span>個人／車隊與服務費結算</span>
+                <span>個人／公司車／車隊與服務費結算</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {(['personal', 'fleet'] as AffiliationType[]).map((type) => (
+              <div className="grid grid-cols-3 gap-2.5">
+                {AFFILIATION_TYPES.map((type) => (
                   <button
                     key={type}
                     type="button"

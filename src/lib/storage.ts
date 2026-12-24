@@ -4,6 +4,7 @@ import {
   COMPANY_NAME,
   DriverApplication,
   HKZM_APP_DOWNLOAD_URL,
+  inferAffiliationType,
   isAppVisibleToDrivers,
   SecondAppConfig,
   SETTLEMENT_LABELS,
@@ -43,7 +44,7 @@ export function buildDriverSubmissionSummary(
   secondAppConfig: SecondAppConfig = DEFAULT_SECOND_APP_CONFIG,
   thirdAppConfig: ThirdAppConfig = DEFAULT_THIRD_APP_CONFIG
 ): string {
-  const affiliation = app.affiliationType ?? (app.fleetName === '個人' ? 'personal' : 'fleet');
+  const affiliation = inferAffiliationType(app);
   const settlementLabel = app.settlementMethod
     ? SETTLEMENT_LABELS[app.settlementMethod]
     : affiliation === 'fleet'
@@ -155,7 +156,7 @@ function neutralizeSpreadsheetCell(value: string): string {
 
 function buildExportRows(apps: DriverApplication[]): string[][] {
   return apps.map((app) => {
-    const affiliation = app.affiliationType ?? (app.fleetName === '個人' ? 'personal' : 'fleet');
+    const affiliation = inferAffiliationType(app);
     const settlement = app.settlementMethod
       ? SETTLEMENT_LABELS[app.settlementMethod]
       : affiliation === 'fleet'
