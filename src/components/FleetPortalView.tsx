@@ -4,6 +4,7 @@ import {
   Download,
   Eye,
   FileText,
+  KeyRound,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -23,12 +24,15 @@ import {
   StatementStatus,
 } from '../types/onboarding';
 
+import ChangePasswordModal from './ChangePasswordModal';
+
 interface FleetPortalViewProps {
   token: string;
   initialFleet?: FleetApplication | null;
   initialAccount?: FleetAccountSummary | null;
   initialStatements?: ServiceStatement[];
   onLogout: () => void;
+  onTokenRefreshed?: (nextToken: string) => void;
   onSessionExpired: () => void;
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -80,6 +84,7 @@ export default function FleetPortalView({
   initialAccount = null,
   initialStatements = [],
   onLogout,
+  onTokenRefreshed,
   onSessionExpired,
   onNotify,
 }: FleetPortalViewProps) {
@@ -87,6 +92,7 @@ export default function FleetPortalView({
   const [account, setAccount] = useState<FleetAccountSummary | null>(initialAccount);
   const [statements, setStatements] = useState<ServiceStatement[]>(initialStatements);
   const [loading, setLoading] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const [tab, setTab] = useState<FleetTab>('statements');
   const [statusFilter, setStatusFilter] = useState<StatementFilter>('all');
@@ -414,6 +420,15 @@ export default function FleetPortalView({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             重新整理
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPasswordModalOpen(true)}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            修改密碼
           </button>
 
           <button
@@ -930,6 +945,21 @@ export default function FleetPortalView({
             </div>
           </div>
         </div>
+      )}
+
+      {passwordModalOpen && (
+        <ChangePasswordModal
+          token={token}
+          loginName={account?.loginName || ''}
+          roleLabel="車隊帳號"
+          onClose={() => setPasswordModalOpen(false)}
+          onTokenRefreshed={(nextToken) => onTokenRefreshed?.(nextToken)}
+          onSessionExpired={() => {
+            setPasswordModalOpen(false);
+            onSessionExpired();
+          }}
+          onNotify={onNotify}
+        />
       )}
     </section>
   );

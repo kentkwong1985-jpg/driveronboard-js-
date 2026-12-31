@@ -31,6 +31,7 @@ import {
   StatementStatus,
   ThirdAppConfig,
 } from '../types/onboarding';
+import ChangePasswordModal from './ChangePasswordModal';
 import FleetPortalView from './FleetPortalView';
 
 interface DriverPortalProps {
@@ -113,6 +114,7 @@ export default function DriverPortal({
     fileName: string;
   } | null>(null);
   const [loadingDocKey, setLoadingDocKey] = useState<string | null>(null);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const showThirdApp = isAppVisibleToDrivers(thirdAppConfig);
 
@@ -315,6 +317,7 @@ export default function DriverPortal({
     setSelectedStatementId(null);
     setFeedbackText('');
     setConfirmStepOpen(false);
+    setPasswordModalOpen(false);
     if (token) {
       try {
         await fetch('/api/portal/logout', {
@@ -554,6 +557,7 @@ export default function DriverPortal({
         initialAccount={initialFleetAccount}
         initialStatements={initialFleetStatements}
         onLogout={() => void handleLogout()}
+        onTokenRefreshed={(nextToken) => onSetPortalSession(nextToken, 'fleet')}
         onSessionExpired={() => {
           onSetPortalSession(null, null);
           setInitialFleet(null);
@@ -600,6 +604,14 @@ export default function DriverPortal({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingPortal ? 'animate-spin' : ''}`} />
             重新整理
+          </button>
+          <button
+            type="button"
+            onClick={() => setPasswordModalOpen(true)}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            修改密碼
           </button>
           <button
             type="button"
@@ -1263,6 +1275,22 @@ export default function DriverPortal({
             </div>
           </div>
         </div>
+      )}
+
+      {passwordModalOpen && (
+        <ChangePasswordModal
+          token={driverToken}
+          loginName={account?.loginName || ''}
+          roleLabel="司機帳號"
+          onClose={() => setPasswordModalOpen(false)}
+          onTokenRefreshed={(nextToken, role) => onSetPortalSession(nextToken, role)}
+          onSessionExpired={() => {
+            setPasswordModalOpen(false);
+            onSetPortalSession(null, null);
+            onNotify('登入已過期，請重新登入。', 'info');
+          }}
+          onNotify={onNotify}
+        />
       )}
     </section>
   );

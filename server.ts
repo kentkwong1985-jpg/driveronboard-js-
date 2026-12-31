@@ -2779,6 +2779,123 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.post('/api/portal/change-password', async (req, res) => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: '登入已過期或尚未登入，請重新登入。' });
+      return;
+    }
+
+    const driverClaims = verifyDriverSessionToken(token);
+    const fleetClaims = driverClaims ? null : verifyFleetSessionToken(token);
+    if (!driverClaims && !fleetClaims) {
+      res.status(401).json({ error: '登入已過期或尚未登入，請重新登入。' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const rawNewPassword = typeof body.newPassword === 'string' ? body.newPassword.trim() : '';
+
+    if (!currentPassword) {
+      res.status(400).json({ error: '請輸入目前密碼。' });
+      return;
+    }
+    if (rawNewPassword.length < MIN_PASSWORD_LENGTH) {
+      res.status(400).json({ error: `新密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。` });
+      return;
+    }
+    if (rawNewPassword.length > 128) {
+      res.status(400).json({ error: '新密碼長度不可超過 128 個字元。' });
+      return;
+    }
+    if (rawNewPassword === currentPassword) {
+      res.status(400).json({ error: '新密碼不可與目前密碼相同。' });
+      return;
+    }
+
+    const roleKey = driverClaims
+      ? `pwchange:driver:${driverClaims.applicationId}`
+      : `pwchange:fleet:${fleetClaims!.fleetId}`;
+    const limit = checkRateLimit(roleKey);
+    if (!limit.allowed) {
+      res.status(429).json({
+        error: `嘗試次數過多，請於 ${limit.retryMinutes ?? 1} 分鐘後再試。`,
+      });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const nowIso = new Date().toISOString();
+
+    if (driverClaims) {
+      const account = store.driverAccounts.find((a) => a.applicationId === driverClaims.applicationId);
+      const appExists = store.applications.some((a) => a.id === driverClaims.applicationId);
+      if (!account || !appExists || !account.enabled || account.tokenVersion !== driverClaims.tokenVersion) {
+        res.status(401).json({ error: '登入帳戶已變更或停用，請重新登入。' });
+        return;
+      }
+
+      const ok = await verifyPasswordHash(currentPassword, account.passwordHash);
+      if (!ok) {
+        recordFailedAttempt(roleKey);
+        res.status(401).json({ code: 'INVALID_CURRENT_PASSWORD', error: '目前密碼不正確。' });
+        return;
+      }
+
+      failedAttempts.delete(roleKey);
+      account.passwordHash = await hashPassword(rawNewPassword);
+      account.tokenVersion += 1;
+      account.updatedAt = nowIso;
+      await persistStoreAtomic(store);
+
+      revokedTokens.add(token);
+      if (revokedTokens.size > 1000) revokedTokens.clear();
+
+      const session = signDriverSessionToken(account);
+      res.json({
+        ok: true,
+        role: 'driver',
+        token: session.token,
+        expiresAt: session.expiresAt,
+        account: sanitizeDriverAccountSummary(account),
+      });
+      return;
+    }
+
+    const account = store.fleetAccounts.find((a) => a.fleetId === fleetClaims!.fleetId);
+    const fleetExists = store.fleets.some((f) => f.id === fleetClaims!.fleetId);
+    if (!account || !fleetExists || !account.enabled || account.tokenVersion !== fleetClaims!.tokenVersion) {
+      res.status(401).json({ error: '登入帳戶已變更或停用，請重新登入。' });
+      return;
+    }
+
+    const ok = await verifyPasswordHash(currentPassword, account.passwordHash);
+    if (!ok) {
+      recordFailedAttempt(roleKey);
+      res.status(401).json({ code: 'INVALID_CURRENT_PASSWORD', error: '目前密碼不正確。' });
+      return;
+    }
+
+    failedAttempts.delete(roleKey);
+    account.passwordHash = await hashPassword(rawNewPassword);
+    account.tokenVersion += 1;
+    account.updatedAt = nowIso;
+    await persistStoreAtomic(store);
+
+    revokedTokens.add(token);
+    if (revokedTokens.size > 1000) revokedTokens.clear();
+
+    const session = signFleetSessionToken(account);
+    res.json({
+      ok: true,
+      role: 'fleet',
+      token: session.token,
+      expiresAt: session.expiresAt,
+      account: sanitizeFleetAccountSummary(account),
+    });
+  });
+
   // ===== Driver Portal Authentication & Protected Endpoints =====
 
   app.post('/api/driver/login', async (req, res) => {
