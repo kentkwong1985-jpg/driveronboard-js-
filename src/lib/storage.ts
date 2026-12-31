@@ -3,6 +3,7 @@ import {
   AFFILIATION_LABELS,
   COMPANY_NAME,
   DriverApplication,
+  FleetApplication,
   HKZM_APP_DOWNLOAD_URL,
   inferAffiliationType,
   isAppVisibleToDrivers,
@@ -119,6 +120,53 @@ export function buildAccountReadyMessage(
 
   lines.push('', '提醒：首次登入後請立即修改密碼，如有疑問請直接回覆聯絡招攬專員。');
   return lines.join('\n');
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function buildDriverPortalLoginMessage(
+  app: DriverApplication,
+  loginName: string,
+  tempPassword: string
+): string {
+  const portalUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const isFleetDriver = inferAffiliationType(app) === 'fleet';
+  return [
+    `【${COMPANY_NAME}】司機專區網站登入資料`,
+    isFleetDriver
+      ? `${app.driverName} 師傅您好！您現可登入平台查閱入職資料與配對帳號：`
+      : `${app.driverName} 師傅您好！您現可登入平台查閱入職資料、服務費單 PDF 與過帳憑證：`,
+    ...(portalUrl ? [`網站入口：${portalUrl}（點選「登入專區」）`] : []),
+    `登入帳號：${loginName}`,
+    `登入密碼：${tempPassword}`,
+    '',
+    isFleetDriver
+      ? '提醒：您的服務費單由所屬車隊統一提供；如需修改資料請聯絡專員。'
+      : '提醒：如有需要修改入職資料或對服務費單有疑問，請於平台內提出反饋或聯絡專員。',
+  ].join('\n');
+}
+
+export function buildFleetPortalLoginMessage(
+  fleet: FleetApplication,
+  loginName: string,
+  tempPassword: string
+): string {
+  const portalUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  return [
+    `【${COMPANY_NAME}】車隊專區網站登入資料`,
+    `${fleet.contactName}（${fleet.companyName}／${fleet.shortName}）您好！您現可登入平台查閱車隊資料、核對服務費單並上傳發票：`,
+    ...(portalUrl ? [`網站入口：${portalUrl}（點選「登入專區」）`] : []),
+    `登入帳號：${loginName}`,
+    `登入密碼：${tempPassword}`,
+    '',
+    '提醒：確認服務費單金額無誤後，請直接於平台內上傳發票供我司財務安排過帳。',
+  ].join('\n');
 }
 
 const EXPORT_HEADERS = [

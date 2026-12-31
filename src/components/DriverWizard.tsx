@@ -1080,12 +1080,12 @@ export default function DriverWizard({
                   {affiliationType === 'fleet' && (
                     <div className="mt-4">
                       <label htmlFor="fleet-name" className="block text-sm font-semibold text-slate-900">
-                        車隊名稱 *
+                        所屬車隊簡稱 *
                       </label>
                       <input
                         id="fleet-name"
                         type="text"
-                        placeholder="請輸入所屬車隊名稱"
+                        placeholder="請手動輸入所屬車隊簡稱"
                         value={fleetName}
                         onChange={(e) => {
                           setFleetName(e.target.value);
@@ -1097,7 +1097,7 @@ export default function DriverWizard({
                         <p className="mt-1 text-xs font-medium text-[#C2410C]">{step3Errors.fleetName}</p>
                       )}
                       <p className="mt-1.5 text-xs text-slate-500">
-                        服務費由車隊統一結算。
+                        服務費單由所屬車隊統一提供。
                       </p>
                     </div>
                   )}

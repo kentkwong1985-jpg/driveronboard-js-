@@ -9,8 +9,9 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
-  { id: 'onboard', label: '司機入職' },
+  { id: 'onboard', label: '入職／入駐' },
   { id: 'status', label: '進度查詢' },
+  { id: 'driver', label: '登入專區' },
   { id: 'guide', label: '教學指引' },
   { id: 'admin', label: '專員後台' },
 ];

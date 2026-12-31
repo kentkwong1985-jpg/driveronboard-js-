@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AdminConsole from './components/AdminConsole';
+import DriverPortal from './components/DriverPortal';
 import DriverWizard from './components/DriverWizard';
+import FleetOnboardingForm from './components/FleetOnboardingForm';
 import GuideView from './components/GuideView';
 import StatusTracker from './components/StatusTracker';
 import Toast, { ToastMessage } from './components/Toast';
@@ -11,6 +13,7 @@ import {
   COMPANY_LOGO_SRC,
   COMPANY_NAME,
   DriverApplication,
+  PortalRole,
   SecondAppConfig,
   SubmitApplicationPayload,
   ThirdAppConfig,
@@ -21,6 +24,9 @@ export default function App() {
   const [secondAppConfig, setSecondAppConfig] = useState<SecondAppConfig>(DEFAULT_SECOND_APP_CONFIG);
   const [thirdAppConfig, setThirdAppConfig] = useState<ThirdAppConfig>(DEFAULT_THIRD_APP_CONFIG);
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [driverToken, setDriverToken] = useState<string | null>(null);
+  const [portalRole, setPortalRole] = useState<PortalRole | null>(null);
+  const [onboardMode, setOnboardMode] = useState<'driver' | 'fleet'>('driver');
   const [statusQuery, setStatusQuery] = useState('');
   const [wizardKey, setWizardKey] = useState(0);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -92,6 +98,7 @@ export default function App() {
 
   const handleStartOnboarding = () => {
     setActiveView('onboard');
+    setOnboardMode('driver');
     setWizardKey((k) => k + 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -112,14 +119,52 @@ export default function App() {
 
       <main className="flex-1">
         {activeView === 'onboard' && (
-          <DriverWizard
-            key={wizardKey}
-            secondAppConfig={secondAppConfig}
-            thirdAppConfig={thirdAppConfig}
-            onSubmitApplication={handleSubmitApplication}
-            onGoToStatus={handleGoToStatus}
-            onNotify={notify}
-          />
+          <div>
+            <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setOnboardMode('driver')}
+                  className={`h-9 rounded-md px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    onboardMode === 'driver'
+                      ? 'bg-white text-[#0F2D59] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  司機入職登記
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnboardMode('fleet')}
+                  className={`h-9 rounded-md px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    onboardMode === 'fleet'
+                      ? 'bg-white text-[#0F2D59] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  車隊入駐登記
+                </button>
+              </div>
+            </div>
+
+            {onboardMode === 'driver' ? (
+              <DriverWizard
+                key={wizardKey}
+                secondAppConfig={secondAppConfig}
+                thirdAppConfig={thirdAppConfig}
+                onSubmitApplication={handleSubmitApplication}
+                onGoToStatus={handleGoToStatus}
+                onNotify={notify}
+              />
+            ) : (
+              <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+                <FleetOnboardingForm
+                  onGoToLogin={() => handleNavigate('driver')}
+                  onNotify={notify}
+                />
+              </div>
+            )}
+          </div>
         )}
 
         {activeView === 'status' && (
@@ -128,6 +173,20 @@ export default function App() {
             thirdAppConfig={thirdAppConfig}
             initialQuery={statusQuery}
             onStartOnboarding={handleStartOnboarding}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'driver' && (
+          <DriverPortal
+            driverToken={driverToken}
+            portalRole={portalRole}
+            onSetPortalSession={(token, role) => {
+              setDriverToken(token);
+              setPortalRole(role);
+            }}
+            secondAppConfig={secondAppConfig}
+            thirdAppConfig={thirdAppConfig}
             onNotify={notify}
           />
         )}
@@ -181,6 +240,13 @@ export default function App() {
               className="hover:text-slate-900 cursor-pointer"
             >
               進度查詢
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigate('driver')}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              登入專區
             </button>
             <button
               type="button"

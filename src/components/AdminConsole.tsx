@@ -1,8 +1,10 @@
 import {
+  Building2,
   ClipboardCopy,
   Database,
   Download,
   FileSpreadsheet,
+  FileText,
   IdCard,
   KeyRound,
   LogOut,
@@ -27,8 +29,10 @@ import {
   AFFILIATION_LABELS,
   ApplicationStatus,
   COMPANY_NAME,
+  DriverAccountSummary,
   DriverApplication,
   EmailNotificationConfig,
+  FleetApplication,
   inferAffiliationType,
   SecondAppConfig,
   SETTLEMENT_LABELS,
@@ -40,8 +44,11 @@ import {
   VehicleType,
 } from '../types/onboarding';
 import AdminAuthGate from './AdminAuthGate';
+import AdminFleetsTab from './AdminFleetsTab';
 import DistrictMultiSelect from './DistrictMultiSelect';
+import DriverAccountCard from './DriverAccountCard';
 import EditDriverProfileModal from './EditDriverProfileModal';
+import FinanceStatementsTab from './FinanceStatementsTab';
 
 interface AdminConsoleProps {
   secondAppConfig: SecondAppConfig;
@@ -53,7 +60,7 @@ interface AdminConsoleProps {
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-type AdminTab = 'applications' | 'app_configs' | 'notifications' | 'security';
+type AdminTab = 'applications' | 'fleets' | 'finance' | 'app_configs' | 'notifications' | 'security';
 type StatusFilter = 'all' | ApplicationStatus;
 type VehicleFilter = 'all' | VehicleType;
 
@@ -73,12 +80,14 @@ export default function AdminConsole({
   }>({ loading: true, configured: true, source: 'none' });
 
   const [applications, setApplications] = useState<DriverApplication[]>([]);
+  const [fleets, setFleets] = useState<FleetApplication[]>([]);
   const [loadingApps, setLoadingApps] = useState(false);
   const [savingCase, setSavingCase] = useState(false);
   const [savingApp2, setSavingApp2] = useState(false);
   const [savingApp3, setSavingApp3] = useState(false);
 
   const [adminTab, setAdminTab] = useState<AdminTab>('applications');
+  const [pendingFeedbackCount, setPendingFeedbackCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [vehicleFilter, setVehicleFilter] = useState<VehicleFilter>('all');
@@ -220,15 +229,63 @@ export default function AdminConsole({
     void fetchAuthStatus();
   }, [fetchAuthStatus]);
 
+  const handleSessionExpired = useCallback(() => {
+    onSetAdminToken(null);
+    onNotify('登入已過期，請重新輸入專員密碼。', 'info');
+  }, [onNotify, onSetAdminToken]);
+
+  const handleDriverAccountUpdated = useCallback(
+    (applicationId: string, account: DriverAccountSummary) => {
+      setApplications((prev) =>
+        prev.map((app) =>
+          app.id === applicationId ? { ...app, driverAccount: account } : app
+        )
+      );
+    },
+    []
+  );
+
   useEffect(() => {
     if (adminToken) {
       void loadServerApplications(adminToken);
       void loadEmailNotificationConfig(adminToken);
+      // Pre-fetch pending feedback count for the Finance tab indicator
+      fetch('/api/admin/statements', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { statements?: { status: string }[] } | null) => {
+          if (!data?.statements) return;
+          setPendingFeedbackCount(
+            data.statements.filter((s) => s.status === 'feedback_submitted').length
+          );
+        })
+        .catch(() => {
+          // ignore transient count error
+        });
+      // Pre-fetch fleets for Finance tab and pending indicator
+      fetch('/api/admin/fleets', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { fleets?: FleetApplication[] } | null) => {
+          if (data?.fleets) setFleets(data.fleets);
+        })
+        .catch(() => {
+          // ignore transient count error
+        });
     } else {
       setApplications([]);
+      setFleets([]);
       setSelectedId(null);
+      setPendingFeedbackCount(0);
     }
   }, [adminToken, loadServerApplications, loadEmailNotificationConfig]);
+
+  const pendingFleetCount = useMemo(
+    () => fleets.filter((f) => f.status === 'pending_review').length,
+    [fleets]
+  );
 
   useEffect(() => {
     setApp2Draft(secondAppConfig);
@@ -685,19 +742,26 @@ export default function AdminConsole({
           recipients: emailRecipientsText,
         }),
       });
-      const payload = (await res.json()) as {
+      const rawText = await res.text();
+      let payload: {
         emailNotificationConfig?: EmailNotificationConfig;
         smtpConfigured?: boolean;
         fromAddress?: string;
         error?: string;
-      };
+      } = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
+      } catch {
+        onNotify(`伺服器回應異常（HTTP ${res.status}），請檢查後端服務狀態。`, 'error');
+        return;
+      }
       if (res.status === 401) {
         onSetAdminToken(null);
         onNotify('登入已過期，請重新登入。', 'info');
         return;
       }
       if (!res.ok || !payload.emailNotificationConfig) {
-        onNotify(payload.error || '儲存電郵通知設定失敗。', 'error');
+        onNotify(payload.error || `儲存電郵通知設定失敗（HTTP ${res.status}）。`, 'error');
         return;
       }
       setEmailEnabledDraft(payload.emailNotificationConfig.enabled);
@@ -729,18 +793,25 @@ export default function AdminConsole({
         },
         body: JSON.stringify({ recipients: emailRecipientsText }),
       });
-      const payload = (await res.json()) as {
+      const rawText = await res.text();
+      let payload: {
         ok?: boolean;
         sentTo?: string[];
         error?: string;
-      };
+      } = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
+      } catch {
+        onNotify(`伺服器回應異常（HTTP ${res.status}），請檢查後端日誌與 SMTP 埠是否開放。`, 'error');
+        return;
+      }
       if (res.status === 401) {
         onSetAdminToken(null);
         onNotify('登入已過期，請重新登入。', 'info');
         return;
       }
       if (!res.ok || !payload.ok) {
-        onNotify(payload.error || '寄送測試電郵失敗。', 'error');
+        onNotify(payload.error || `寄送測試電郵失敗（HTTP ${res.status}）。`, 'error');
         return;
       }
       onNotify(`已寄送測試電郵至：${(payload.sentTo ?? []).join('、')}`, 'success');
@@ -825,6 +896,40 @@ export default function AdminConsole({
               }`}
             >
               申請案件
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('fleets')}
+              className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                adminTab === 'fleets'
+                  ? 'bg-white text-[#0F2D59] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              車隊入駐
+              {pendingFleetCount > 0 && (
+                <span className="ml-0.5 font-mono text-[11px] font-bold text-[#0057C2] tabular-nums">
+                  {pendingFleetCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('finance')}
+              className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                adminTab === 'finance'
+                  ? 'bg-white text-[#0F2D59] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              財務／服務費單
+              {pendingFeedbackCount > 0 && (
+                <span className="ml-0.5 font-mono text-[11px] font-bold text-[#EA580C] tabular-nums">
+                  {pendingFeedbackCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -914,6 +1019,29 @@ export default function AdminConsole({
           </button>
         </div>
       </div>
+
+      {/* Tab: Fleet Onboarding */}
+      {adminTab === 'fleets' && (
+        <AdminFleetsTab
+          adminToken={adminToken}
+          fleets={fleets}
+          onFleetsChange={setFleets}
+          onSessionExpired={handleSessionExpired}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Tab: Finance Statements */}
+      {adminTab === 'finance' && (
+        <FinanceStatementsTab
+          adminToken={adminToken}
+          applications={applications}
+          fleets={fleets}
+          onSessionExpired={handleSessionExpired}
+          onFeedbackCountChange={setPendingFeedbackCount}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Tab: Email Notifications */}
       {adminTab === 'notifications' && (
@@ -1446,6 +1574,13 @@ export default function AdminConsole({
                               >
                                 {STATUS_LABELS[app.status]}
                               </span>
+                              <p className="mt-0.5 text-[11px] text-slate-500">
+                                {app.driverAccount
+                                  ? app.driverAccount.enabled
+                                    ? '已開通登入'
+                                    : '登入已停用'
+                                  : '未開通登入'}
+                              </p>
                             </td>
                             <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                               {formatDateTime(app.createdAt)}
@@ -1746,6 +1881,14 @@ export default function AdminConsole({
                       />
                     </div>
                   </div>
+
+                  <DriverAccountCard
+                    application={selectedApp}
+                    adminToken={adminToken}
+                    onAccountUpdated={handleDriverAccountUpdated}
+                    onSessionExpired={handleSessionExpired}
+                    onNotify={onNotify}
+                  />
 
                   <div className="space-y-2 pt-1">
                     <button

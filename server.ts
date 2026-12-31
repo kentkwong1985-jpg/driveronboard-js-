@@ -21,15 +21,26 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 const DB_FILE_PATH = path.resolve(DATA_DIR, 'store.json');
 const ID_PHOTOS_DIR = path.resolve(DATA_DIR, 'id_photos');
 const BANK_CARD_PHOTOS_DIR = path.resolve(DATA_DIR, 'bank_card_photos');
+const STATEMENTS_DIR = path.resolve(DATA_DIR, 'statements');
+const INVOICES_DIR = path.resolve(DATA_DIR, 'invoices');
+const PAYMENT_PROOFS_DIR = path.resolve(DATA_DIR, 'payment_proofs');
 if (
   !DB_FILE_PATH.startsWith(DATA_DIR + path.sep) ||
   !ID_PHOTOS_DIR.startsWith(DATA_DIR + path.sep) ||
-  !BANK_CARD_PHOTOS_DIR.startsWith(DATA_DIR + path.sep)
+  !BANK_CARD_PHOTOS_DIR.startsWith(DATA_DIR + path.sep) ||
+  !STATEMENTS_DIR.startsWith(DATA_DIR + path.sep) ||
+  !INVOICES_DIR.startsWith(DATA_DIR + path.sep) ||
+  !PAYMENT_PROOFS_DIR.startsWith(DATA_DIR + path.sep)
 ) {
   throw new Error('Invalid DATA_DIR path configuration.');
 }
 
 const MAX_ID_PHOTO_BYTES = 1024 * 1024; // 1 MB exact server limit
+const MAX_STATEMENT_PDF_BYTES = 10 * 1024 * 1024; // 10 MB PDF limit
+const MAX_INVOICE_BYTES = 10 * 1024 * 1024; // 10 MB invoice PDF/JPG/PNG/WebP limit
+const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB JPG/PNG/WebP/PDF limit
+const DRIVER_LOGIN_REGEX = /^[A-Za-z0-9._@-]{3,40}$/;
+const VALID_FLEET_STATUSES = new Set(['pending_review', 'needs_info', 'approved', 'suspended']);
 const VALID_VEHICLE_TYPES = new Set(['Van', '5.5噸', '9噸']);
 const VALID_STATUSES = new Set(['pending_review', 'uid_issue', 'ready_to_provision', 'completed']);
 const VALID_AFFILIATION_TYPES = new Set(['personal', 'company', 'fleet']);
@@ -103,6 +114,88 @@ interface DriverApplication {
   specialistNote: string;
 }
 
+interface DriverAccountRecord {
+  applicationId: string;
+  loginName: string;
+  loginNameLower: string;
+  passwordHash: string;
+  enabled: boolean;
+  tokenVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+interface FleetApplicationRecord {
+  id: string;
+  companyName: string;
+  shortName: string;
+  contactName: string;
+  phone: string;
+  status: 'pending_review' | 'needs_info' | 'approved' | 'suspended';
+  specialistNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface FleetAccountRecord {
+  fleetId: string;
+  loginName: string;
+  loginNameLower: string;
+  passwordHash: string;
+  enabled: boolean;
+  tokenVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+interface StatementFileRecord {
+  version?: number;
+  storedFileName: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+interface StatementMessageRecord {
+  id: string;
+  role: 'driver' | 'fleet' | 'finance';
+  action: 'uploaded' | 'feedback' | 'replied' | 'pdf_updated' | 'confirmed' | 'invoice_uploaded' | 'paid';
+  text: string;
+  version?: number;
+  createdAt: string;
+}
+
+interface ServiceStatementRecord {
+  id: string;
+  targetType?: 'driver' | 'fleet';
+  applicationId: string;
+  fleetId?: string;
+  periodTitle: string;
+  amount: string;
+  remark: string;
+  status:
+    | 'pending_confirmation'
+    | 'feedback_submitted'
+    | 'confirmed_pending_payout'
+    | 'confirmed_pending_invoice'
+    | 'invoice_uploaded_pending_payout'
+    | 'paid';
+  currentVersion: number;
+  currentFile: StatementFileRecord;
+  fileHistory: StatementFileRecord[];
+  invoice?: StatementFileRecord | null;
+  invoiceRemark?: string;
+  paymentProof?: StatementFileRecord | null;
+  paymentDate?: string;
+  paymentRemark?: string;
+  messages: StatementMessageRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface EmailNotificationConfig {
   enabled: boolean;
   recipients: string[];
@@ -110,6 +203,10 @@ interface EmailNotificationConfig {
 
 interface ServerStore {
   applications: DriverApplication[];
+  driverAccounts: DriverAccountRecord[];
+  fleets: FleetApplicationRecord[];
+  fleetAccounts: FleetAccountRecord[];
+  statements: ServiceStatementRecord[];
   secondAppConfig: ManagedAppConfig;
   thirdAppConfig: ManagedAppConfig;
   emailNotificationConfig: EmailNotificationConfig;
@@ -215,6 +312,10 @@ async function ensureStoreLoaded(): Promise<ServerStore> {
 
     storeCache = {
       applications: Array.isArray(parsed.applications) ? parsed.applications : [],
+      driverAccounts: Array.isArray(parsed.driverAccounts) ? parsed.driverAccounts : [],
+      fleets: Array.isArray(parsed.fleets) ? parsed.fleets : [],
+      fleetAccounts: Array.isArray(parsed.fleetAccounts) ? parsed.fleetAccounts : [],
+      statements: Array.isArray(parsed.statements) ? parsed.statements : [],
       secondAppConfig: {
         ...DEFAULT_SECOND_APP_CONFIG,
         ...(parsed.secondAppConfig && typeof parsed.secondAppConfig === 'object' ? parsed.secondAppConfig : {}),
@@ -234,6 +335,10 @@ async function ensureStoreLoaded(): Promise<ServerStore> {
     const rawEnvEmails = parseAndValidateEmailList(process.env.NOTIFY_EMAILS || '').valid;
     storeCache = {
       applications: [],
+      driverAccounts: [],
+      fleets: [],
+      fleetAccounts: [],
+      statements: [],
       secondAppConfig: { ...DEFAULT_SECOND_APP_CONFIG },
       thirdAppConfig: { ...DEFAULT_THIRD_APP_CONFIG },
       emailNotificationConfig: {
@@ -379,6 +484,9 @@ async function sendSmtpMail(options: {
     host: smtp.host,
     port: smtp.port,
     secure: smtp.secure,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
     ...(smtp.user ? { auth: { user: smtp.user, pass: smtp.pass } } : {}),
   });
   await transporter.sendMail({
@@ -488,12 +596,93 @@ function sanitizePublicApplication(app: DriverApplication) {
   };
 }
 
-function sanitizeAdminApplication(app: DriverApplication) {
+function sanitizeDriverAccountSummary(account?: DriverAccountRecord | null) {
+  if (!account) return null;
+  return {
+    applicationId: account.applicationId,
+    loginName: account.loginName,
+    enabled: account.enabled,
+    createdAt: account.createdAt,
+    updatedAt: account.updatedAt,
+    lastLoginAt: account.lastLoginAt,
+  };
+}
+
+function sanitizeAdminApplication(app: DriverApplication, store?: ServerStore) {
   const { idPhotoFileName, bankCardPhotoFileName, ...rest } = app;
+  const account = store?.driverAccounts.find((acc) => acc.applicationId === app.id);
   return {
     ...rest,
     hasIdPhoto: Boolean(idPhotoFileName),
     hasBankCardPhoto: Boolean(bankCardPhotoFileName),
+    driverAccount: sanitizeDriverAccountSummary(account),
+  };
+}
+
+function isFleetAffiliatedDriver(app?: DriverApplication | null): boolean {
+  if (!app) return false;
+  if (app.affiliationType) return app.affiliationType === 'fleet';
+  return Boolean(app.fleetName && app.fleetName !== '個人' && app.fleetName !== '公司車');
+}
+
+function sanitizeFleetAccountSummary(account?: FleetAccountRecord | null) {
+  if (!account) return null;
+  return {
+    fleetId: account.fleetId,
+    loginName: account.loginName,
+    enabled: account.enabled,
+    createdAt: account.createdAt,
+    updatedAt: account.updatedAt,
+    lastLoginAt: account.lastLoginAt,
+  };
+}
+
+function sanitizeFleetResponse(fleet: FleetApplicationRecord, store?: ServerStore) {
+  const account = store?.fleetAccounts.find((acc) => acc.fleetId === fleet.id);
+  return {
+    ...fleet,
+    fleetAccount: sanitizeFleetAccountSummary(account),
+  };
+}
+
+function sanitizeStatementFileMeta(file: StatementFileRecord) {
+  return {
+    version: file.version,
+    originalName: file.originalName,
+    mimeType: file.mimeType,
+    sizeBytes: file.sizeBytes,
+    uploadedAt: file.uploadedAt,
+  };
+}
+
+function sanitizeStatementResponse(stmt: ServiceStatementRecord, store: ServerStore) {
+  const targetType: 'driver' | 'fleet' = stmt.targetType === 'fleet' ? 'fleet' : 'driver';
+  const app = targetType === 'driver' ? store.applications.find((a) => a.id === stmt.applicationId) : undefined;
+  const fleet = targetType === 'fleet' ? store.fleets.find((f) => f.id === stmt.fleetId) : undefined;
+  return {
+    id: stmt.id,
+    targetType,
+    applicationId: stmt.applicationId,
+    driverName: app?.driverName ?? (targetType === 'driver' ? '（已刪除司機）' : ''),
+    licensePlate: app?.licensePlate ?? '',
+    fleetId: stmt.fleetId ?? '',
+    fleetCompanyName: fleet?.companyName ?? (targetType === 'fleet' ? '（已刪除車隊）' : ''),
+    fleetShortName: fleet?.shortName ?? '',
+    periodTitle: stmt.periodTitle,
+    amount: stmt.amount,
+    remark: stmt.remark,
+    status: stmt.status,
+    currentVersion: stmt.currentVersion,
+    currentFile: sanitizeStatementFileMeta(stmt.currentFile),
+    fileHistory: (stmt.fileHistory ?? []).map(sanitizeStatementFileMeta),
+    invoice: stmt.invoice ? sanitizeStatementFileMeta(stmt.invoice) : null,
+    invoiceRemark: stmt.invoiceRemark ?? '',
+    paymentProof: stmt.paymentProof ? sanitizeStatementFileMeta(stmt.paymentProof) : null,
+    paymentDate: stmt.paymentDate ?? '',
+    paymentRemark: stmt.paymentRemark ?? '',
+    messages: stmt.messages ?? [],
+    createdAt: stmt.createdAt,
+    updatedAt: stmt.updatedAt,
   };
 }
 
@@ -596,6 +785,160 @@ async function sendPrivatePhoto(
   }
 }
 
+function sanitizeOriginalFileName(raw: unknown, fallback: string): string {
+  const cleaned = typeof raw === 'string' ? raw.replace(/[\r\n\t/\\<>:"|?*\x00-\x1F]+/g, '_').trim() : '';
+  return (cleaned || fallback).slice(0, 120);
+}
+
+function isPdfBuffer(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 5 &&
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  );
+}
+
+function validateAndDecodePdf(
+  dataUrl: unknown,
+  maxBytes: number
+): { buffer: Buffer; ext: 'pdf'; mimeType: 'application/pdf' } | null {
+  if (typeof dataUrl !== 'string') return null;
+  const match = dataUrl.trim().match(/^data:(application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+  const base64Body = match[2].replace(/\s+/g, '');
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(base64Body, 'base64');
+  } catch {
+    return null;
+  }
+  if (buffer.length === 0 || buffer.length > maxBytes) return null;
+  if (!isPdfBuffer(buffer)) return null;
+  return { buffer, ext: 'pdf', mimeType: 'application/pdf' };
+}
+
+function validateAndDecodeProofFile(
+  dataUrl: unknown,
+  maxBytes: number
+): { buffer: Buffer; ext: 'pdf' | 'jpg' | 'png' | 'webp'; mimeType: string } | null {
+  if (typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  if (trimmed.startsWith('data:application/pdf;')) {
+    return validateAndDecodePdf(trimmed, maxBytes);
+  }
+  const match = trimmed.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+  const declaredMime = match[1];
+  const base64Body = match[2].replace(/\s+/g, '');
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(base64Body, 'base64');
+  } catch {
+    return null;
+  }
+  if (buffer.length === 0 || buffer.length > maxBytes) return null;
+
+  const isJpeg =
+    buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+  const isWebp =
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (declaredMime === 'image/jpeg' && isJpeg) return { buffer, ext: 'jpg', mimeType: 'image/jpeg' };
+  if (declaredMime === 'image/png' && isPng) return { buffer, ext: 'png', mimeType: 'image/png' };
+  if (declaredMime === 'image/webp' && isWebp) return { buffer, ext: 'webp', mimeType: 'image/webp' };
+  return null;
+}
+
+async function savePrivateDocumentFile(
+  dir: string,
+  buffer: Buffer,
+  ext: 'pdf' | 'jpg' | 'png' | 'webp'
+): Promise<string> {
+  await fsp.mkdir(dir, { recursive: true });
+  const fileName = `${crypto.randomUUID()}.${ext}`;
+  const targetPath = path.resolve(dir, fileName);
+  if (!targetPath.startsWith(dir + path.sep)) {
+    throw new Error('Invalid private document path.');
+  }
+  await fsp.writeFile(targetPath, buffer, { mode: 0o600 });
+  return fileName;
+}
+
+async function sendPrivateDocument(
+  res: Response,
+  dir: string,
+  file: StatementFileRecord | undefined | null,
+  notFoundMessage: string,
+  asAttachment: boolean
+): Promise<void> {
+  if (!file || !file.storedFileName || path.basename(file.storedFileName) !== file.storedFileName) {
+    res.status(404).json({ error: notFoundMessage });
+    return;
+  }
+  const filePath = path.resolve(dir, file.storedFileName);
+  if (!filePath.startsWith(dir + path.sep)) {
+    res.status(400).json({ error: '檔案路徑不合法。' });
+    return;
+  }
+  try {
+    const data = await fsp.readFile(filePath);
+    const safeName = sanitizeOriginalFileName(file.originalName, file.storedFileName);
+    const asciiFallback = safeName.replace(/[^\x20-\x7E]/g, '_') || 'document';
+    const disposition = asAttachment ? 'attachment' : 'inline';
+    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(data);
+  } catch {
+    res.status(404).json({ error: notFoundMessage });
+  }
+}
+
+function generateStatementId(existing: ServiceStatementRecord[]): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const prefix = `SF-${y}${m}-`;
+  const nums = existing
+    .filter((s) => s.id.startsWith(prefix))
+    .map((s) => parseInt(s.id.slice(prefix.length), 10))
+    .filter((n) => !Number.isNaN(n));
+  const next = nums.length > 0 ? Math.max(...nums) + 1 : 1;
+  return `${prefix}${String(next).padStart(3, '0')}`;
+}
+
+function generateFleetId(existing: FleetApplicationRecord[]): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const prefix = `FL-${y}${m}-`;
+  const nums = existing
+    .filter((f) => f.id.startsWith(prefix))
+    .map((f) => parseInt(f.id.slice(prefix.length), 10))
+    .filter((n) => !Number.isNaN(n));
+  const next = nums.length > 0 ? Math.max(...nums) + 1 : 1;
+  return `${prefix}${String(next).padStart(3, '0')}`;
+}
+
 function generateServerCaseId(existing: DriverApplication[]): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -695,6 +1038,172 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction): void
     res.status(401).json({ error: '登入已過期或尚未驗證，請重新輸入專員後台密碼。' });
     return;
   }
+  next();
+}
+
+function signDriverSessionToken(account: DriverAccountRecord): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'driver',
+      sub: account.applicationId,
+      ln: account.loginName,
+      tv: account.tokenVersion,
+      exp: expiresAt,
+      jti: nonce,
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return { token: `${payload}.${sig}`, expiresAt };
+}
+
+function verifyDriverSessionToken(
+  token: string
+): { applicationId: string; loginName: string; tokenVersion: number } | null {
+  if (!token || revokedTokens.has(token)) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  if (sig.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))) {
+    return null;
+  }
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: string;
+      sub?: string;
+      ln?: string;
+      tv?: number;
+      exp?: number;
+    };
+    if (
+      decoded.role !== 'driver' ||
+      typeof decoded.sub !== 'string' ||
+      !decoded.sub ||
+      typeof decoded.ln !== 'string' ||
+      typeof decoded.tv !== 'number' ||
+      typeof decoded.exp !== 'number' ||
+      decoded.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      applicationId: decoded.sub,
+      loginName: decoded.ln,
+      tokenVersion: decoded.tv,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function requireDriverAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearerToken(req);
+  const claims = token ? verifyDriverSessionToken(token) : null;
+  if (!claims) {
+    res.status(401).json({ error: '登入已過期或尚未登入，請重新登入司機專區。' });
+    return;
+  }
+  const store = await ensureStoreLoaded();
+  const account = store.driverAccounts.find((a) => a.applicationId === claims.applicationId);
+  const appExists = store.applications.some((a) => a.id === claims.applicationId);
+  if (!account || !appExists || !account.enabled || account.tokenVersion !== claims.tokenVersion) {
+    res.status(401).json({ error: '登入帳戶已變更或停用，請重新登入。' });
+    return;
+  }
+  res.locals.driverAuth = {
+    applicationId: account.applicationId,
+    loginName: account.loginName,
+  };
+  next();
+}
+
+function signFleetSessionToken(account: FleetAccountRecord): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'fleet',
+      sub: account.fleetId,
+      ln: account.loginName,
+      tv: account.tokenVersion,
+      exp: expiresAt,
+      jti: nonce,
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return { token: `${payload}.${sig}`, expiresAt };
+}
+
+function verifyFleetSessionToken(
+  token: string
+): { fleetId: string; loginName: string; tokenVersion: number } | null {
+  if (!token || revokedTokens.has(token)) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  if (sig.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))) {
+    return null;
+  }
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      role?: string;
+      sub?: string;
+      ln?: string;
+      tv?: number;
+      exp?: number;
+    };
+    if (
+      decoded.role !== 'fleet' ||
+      typeof decoded.sub !== 'string' ||
+      !decoded.sub ||
+      typeof decoded.ln !== 'string' ||
+      typeof decoded.tv !== 'number' ||
+      typeof decoded.exp !== 'number' ||
+      decoded.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      fleetId: decoded.sub,
+      loginName: decoded.ln,
+      tokenVersion: decoded.tv,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function requireFleetAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearerToken(req);
+  const claims = token ? verifyFleetSessionToken(token) : null;
+  if (!claims) {
+    res.status(401).json({ error: '登入已過期或尚未登入，請重新登入車隊專區。' });
+    return;
+  }
+  const store = await ensureStoreLoaded();
+  const account = store.fleetAccounts.find((a) => a.fleetId === claims.fleetId);
+  const fleet = store.fleets.find((f) => f.id === claims.fleetId);
+  if (!account || !fleet || !account.enabled || account.tokenVersion !== claims.tokenVersion) {
+    res.status(401).json({ error: '登入帳戶已變更或停用，請重新登入。' });
+    return;
+  }
+  res.locals.fleetAuth = {
+    fleetId: account.fleetId,
+    loginName: account.loginName,
+  };
   next();
 }
 
@@ -1107,7 +1616,7 @@ async function startServer() {
 
   app.get('/api/admin/applications', requireAdminAuth, async (_req, res) => {
     const store = await ensureStoreLoaded();
-    res.json({ applications: store.applications.map(sanitizeAdminApplication) });
+    res.json({ applications: store.applications.map((a) => sanitizeAdminApplication(a, store)) });
   });
 
   app.get('/api/admin/applications/:id/id-photo', requireAdminAuth, async (req, res) => {
@@ -1335,7 +1844,7 @@ async function startServer() {
       await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, obsoleteBankCardPhoto);
     }
 
-    res.json({ application: sanitizeAdminApplication(updated) });
+    res.json({ application: sanitizeAdminApplication(updated, store) });
   });
 
   app.patch('/api/admin/applications/:id', requireAdminAuth, async (req, res) => {
@@ -1373,7 +1882,7 @@ async function startServer() {
     store.applications[idx] = updated;
     await persistStoreAtomic(store);
 
-    res.json({ application: sanitizeAdminApplication(updated) });
+    res.json({ application: sanitizeAdminApplication(updated, store) });
   });
 
   app.delete('/api/admin/applications/:id', requireAdminAuth, async (req, res) => {
@@ -1384,10 +1893,28 @@ async function startServer() {
       res.status(404).json({ error: '找不到指定的司機案件。' });
       return;
     }
+    const relatedStatements = store.statements.filter(
+      (s) => s.targetType !== 'fleet' && s.applicationId === id
+    );
     store.applications = store.applications.filter((a) => a.id !== id);
+    store.driverAccounts = store.driverAccounts.filter((acc) => acc.applicationId !== id);
+    store.statements = store.statements.filter(
+      (s) => s.targetType === 'fleet' || s.applicationId !== id
+    );
     await persistStoreAtomic(store);
     await deletePrivatePhotoFile(ID_PHOTOS_DIR, target.idPhotoFileName);
     await deletePrivatePhotoFile(BANK_CARD_PHOTOS_DIR, target.bankCardPhotoFileName);
+    for (const stmt of relatedStatements) {
+      for (const f of stmt.fileHistory ?? [stmt.currentFile]) {
+        await deletePrivatePhotoFile(STATEMENTS_DIR, f.storedFileName);
+      }
+      if (stmt.invoice) {
+        await deletePrivatePhotoFile(INVOICES_DIR, stmt.invoice.storedFileName);
+      }
+      if (stmt.paymentProof) {
+        await deletePrivatePhotoFile(PAYMENT_PROOFS_DIR, stmt.paymentProof.storedFileName);
+      }
+    }
     res.json({ ok: true });
   });
 
@@ -1397,7 +1924,7 @@ async function startServer() {
     const demos = createDemoApplications().filter((d) => !existingIds.has(d.id));
     store.applications = [...demos, ...store.applications];
     await persistStoreAtomic(store);
-    res.json({ applications: store.applications.map(sanitizeAdminApplication) });
+    res.json({ applications: store.applications.map((a) => sanitizeAdminApplication(a, store)) });
   });
 
   app.put('/api/admin/config/second-app', requireAdminAuth, async (req, res) => {
@@ -1527,6 +2054,1266 @@ async function startServer() {
       res.status(502).json({ error: `測試電郵寄送失敗，請檢查 .env 的 SMTP 設定（${msg}）。` });
     }
   });
+
+  // ===== Admin: Driver Portal Account Management =====
+
+  app.put('/api/admin/drivers/:applicationId/account', requireAdminAuth, async (req, res) => {
+    const applicationId = sanitizeText(req.params.applicationId, 64);
+    const store = await ensureStoreLoaded();
+    const appExists = store.applications.some((a) => a.id === applicationId);
+    if (!appExists) {
+      res.status(404).json({ error: '找不到指定的司機案件。' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const loginName = sanitizeText(body.loginName, 40);
+    const loginNameLower = loginName.toLowerCase();
+    const enabled = body.enabled !== false;
+    const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+
+    if (!DRIVER_LOGIN_REGEX.test(loginName)) {
+      res.status(400).json({
+        error: '登入帳號需為 3–40 位英數字或 ._@- 字元。',
+      });
+      return;
+    }
+
+    const conflict = store.driverAccounts.find(
+      (a) => a.loginNameLower === loginNameLower && a.applicationId !== applicationId
+    );
+    const fleetConflict = store.fleetAccounts.find((f) => f.loginNameLower === loginNameLower);
+    if (conflict || fleetConflict) {
+      res.status(409).json({ error: '此登入帳號已被其他司機或車隊使用，請更換帳號。' });
+      return;
+    }
+
+    const existingIdx = store.driverAccounts.findIndex((a) => a.applicationId === applicationId);
+    const existing = existingIdx >= 0 ? store.driverAccounts[existingIdx] : null;
+
+    if (!existing && rawPassword.length < MIN_PASSWORD_LENGTH) {
+      res.status(400).json({ error: `首次建立帳戶時，密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。` });
+      return;
+    }
+    if (existing && rawPassword.length > 0 && rawPassword.length < MIN_PASSWORD_LENGTH) {
+      res.status(400).json({ error: `重設密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    let nextPasswordHash = existing?.passwordHash ?? '';
+    let nextTokenVersion = existing?.tokenVersion ?? 1;
+    if (rawPassword.length > 0) {
+      nextPasswordHash = await hashPassword(rawPassword);
+      if (existing) nextTokenVersion += 1;
+    } else if (existing && !enabled && existing.enabled) {
+      nextTokenVersion += 1;
+    }
+
+    const record: DriverAccountRecord = {
+      applicationId,
+      loginName,
+      loginNameLower,
+      passwordHash: nextPasswordHash,
+      enabled,
+      tokenVersion: nextTokenVersion,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastLoginAt: existing?.lastLoginAt,
+    };
+
+    if (existingIdx >= 0) {
+      store.driverAccounts[existingIdx] = record;
+    } else {
+      store.driverAccounts.push(record);
+    }
+    await persistStoreAtomic(store);
+
+    res.json({ driverAccount: sanitizeDriverAccountSummary(record) });
+  });
+
+  // ===== Public: Fleet Onboarding Registration =====
+
+  app.post('/api/fleets', async (req, res) => {
+    const body = req.body ?? {};
+    const companyName = sanitizeText(body.companyName, 120);
+    const shortName = sanitizeText(body.shortName, 40);
+    const contactName = sanitizeText(body.contactName, 60);
+    const phone = sanitizeText(body.phone, 40);
+
+    if (!companyName || !shortName || !contactName || !phone) {
+      res.status(400).json({ error: '請完整填寫公司名稱、簡稱、聯絡人與電話。' });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const now = new Date().toISOString();
+    const fleet: FleetApplicationRecord = {
+      id: generateFleetId(store.fleets),
+      companyName,
+      shortName,
+      contactName,
+      phone,
+      status: 'pending_review',
+      specialistNote: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.fleets.unshift(fleet);
+    await persistStoreAtomic(store);
+    res.status(201).json({ fleet: sanitizeFleetResponse(fleet, store) });
+  });
+
+  // ===== Admin: Fleet Onboarding & Account Management =====
+
+  app.get('/api/admin/fleets', requireAdminAuth, async (_req, res) => {
+    const store = await ensureStoreLoaded();
+    const list = [...store.fleets]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((f) => sanitizeFleetResponse(f, store));
+    res.json({ fleets: list });
+  });
+
+  app.patch('/api/admin/fleets/:id', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.fleets.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+
+    const existing = store.fleets[idx];
+    const body = req.body ?? {};
+    const companyName =
+      typeof body.companyName === 'string' ? sanitizeText(body.companyName, 120) : existing.companyName;
+    const shortName =
+      typeof body.shortName === 'string' ? sanitizeText(body.shortName, 40) : existing.shortName;
+    const contactName =
+      typeof body.contactName === 'string' ? sanitizeText(body.contactName, 60) : existing.contactName;
+    const phone = typeof body.phone === 'string' ? sanitizeText(body.phone, 40) : existing.phone;
+    const specialistNote =
+      typeof body.specialistNote === 'string'
+        ? sanitizeText(body.specialistNote, 500)
+        : existing.specialistNote;
+    const statusRaw = typeof body.status === 'string' ? body.status : existing.status;
+    if (!VALID_FLEET_STATUSES.has(statusRaw)) {
+      res.status(400).json({ error: '無效的車隊審批狀態。' });
+      return;
+    }
+    if (!companyName || !shortName || !contactName || !phone) {
+      res.status(400).json({ error: '公司名稱、簡稱、聯絡人與電話皆不可為空。' });
+      return;
+    }
+
+    const updated: FleetApplicationRecord = {
+      ...existing,
+      companyName,
+      shortName,
+      contactName,
+      phone,
+      specialistNote,
+      status: statusRaw as FleetApplicationRecord['status'],
+      updatedAt: new Date().toISOString(),
+    };
+    store.fleets[idx] = updated;
+    await persistStoreAtomic(store);
+    res.json({ fleet: sanitizeFleetResponse(updated, store) });
+  });
+
+  app.put('/api/admin/fleets/:fleetId/account', requireAdminAuth, async (req, res) => {
+    const fleetId = sanitizeText(req.params.fleetId, 64);
+    const store = await ensureStoreLoaded();
+    const fleetExists = store.fleets.some((f) => f.id === fleetId);
+    if (!fleetExists) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const loginName = sanitizeText(body.loginName, 40);
+    const loginNameLower = loginName.toLowerCase();
+    const enabled = body.enabled !== false;
+    const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+
+    if (!DRIVER_LOGIN_REGEX.test(loginName)) {
+      res.status(400).json({ error: '登入帳號需為 3–40 位英數字或 ._@- 字元。' });
+      return;
+    }
+
+    const fleetConflict = store.fleetAccounts.find(
+      (a) => a.loginNameLower === loginNameLower && a.fleetId !== fleetId
+    );
+    const driverConflict = store.driverAccounts.find((a) => a.loginNameLower === loginNameLower);
+    if (fleetConflict || driverConflict) {
+      res.status(409).json({ error: '此登入帳號已被其他車隊或司機使用，請更換帳號。' });
+      return;
+    }
+
+    const existingIdx = store.fleetAccounts.findIndex((a) => a.fleetId === fleetId);
+    const existing = existingIdx >= 0 ? store.fleetAccounts[existingIdx] : null;
+
+    if (!existing && rawPassword.length < MIN_PASSWORD_LENGTH) {
+      res.status(400).json({ error: `首次建立帳戶時，密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。` });
+      return;
+    }
+    if (existing && rawPassword.length > 0 && rawPassword.length < MIN_PASSWORD_LENGTH) {
+      res.status(400).json({ error: `重設密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    let nextPasswordHash = existing?.passwordHash ?? '';
+    let nextTokenVersion = existing?.tokenVersion ?? 1;
+    if (rawPassword.length > 0) {
+      nextPasswordHash = await hashPassword(rawPassword);
+      if (existing) nextTokenVersion += 1;
+    } else if (existing && !enabled && existing.enabled) {
+      nextTokenVersion += 1;
+    }
+
+    const record: FleetAccountRecord = {
+      fleetId,
+      loginName,
+      loginNameLower,
+      passwordHash: nextPasswordHash,
+      enabled,
+      tokenVersion: nextTokenVersion,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastLoginAt: existing?.lastLoginAt,
+    };
+
+    if (existingIdx >= 0) {
+      store.fleetAccounts[existingIdx] = record;
+    } else {
+      store.fleetAccounts.push(record);
+    }
+    await persistStoreAtomic(store);
+
+    res.json({ fleetAccount: sanitizeFleetAccountSummary(record) });
+  });
+
+  app.delete('/api/admin/fleets/:id', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const exists = store.fleets.some((f) => f.id === id);
+    if (!exists) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+
+    const doomedStatements = store.statements.filter(
+      (s) => s.targetType === 'fleet' && s.fleetId === id
+    );
+    store.fleets = store.fleets.filter((f) => f.id !== id);
+    store.fleetAccounts = store.fleetAccounts.filter((a) => a.fleetId !== id);
+    store.statements = store.statements.filter(
+      (s) => !(s.targetType === 'fleet' && s.fleetId === id)
+    );
+    await persistStoreAtomic(store);
+
+    for (const stmt of doomedStatements) {
+      for (const f of stmt.fileHistory ?? [stmt.currentFile]) {
+        await deletePrivatePhotoFile(STATEMENTS_DIR, f.storedFileName);
+      }
+      if (stmt.invoice) {
+        await deletePrivatePhotoFile(INVOICES_DIR, stmt.invoice.storedFileName);
+      }
+      if (stmt.paymentProof) {
+        await deletePrivatePhotoFile(PAYMENT_PROOFS_DIR, stmt.paymentProof.storedFileName);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  // ===== Admin: Finance Service Fee Statements =====
+
+  const statementJsonParser = express.json({ limit: '16mb' });
+  const proofJsonParser = express.json({ limit: '10mb' });
+  const invoiceJsonParser = express.json({ limit: '16mb' });
+
+  app.get('/api/admin/statements', requireAdminAuth, async (_req, res) => {
+    const store = await ensureStoreLoaded();
+    const list = [...store.statements]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((s) => sanitizeStatementResponse(s, store));
+    res.json({ statements: list });
+  });
+
+  app.post('/api/admin/statements', requireAdminAuth, statementJsonParser, async (req, res) => {
+    const body = req.body ?? {};
+    const targetType: 'driver' | 'fleet' = body.targetType === 'fleet' ? 'fleet' : 'driver';
+    const applicationId = sanitizeText(body.applicationId, 64);
+    const fleetId = sanitizeText(body.fleetId, 64);
+    const periodTitle = sanitizeText(body.periodTitle, 80);
+    const amount = sanitizeText(body.amount, 40);
+    const remark = sanitizeText(body.remark, 500);
+
+    const store = await ensureStoreLoaded();
+    if (targetType === 'fleet') {
+      const targetFleet = store.fleets.find((f) => f.id === fleetId);
+      if (!targetFleet) {
+        res.status(404).json({ error: '找不到指定的車隊資料。' });
+        return;
+      }
+    } else {
+      const targetApp = store.applications.find((a) => a.id === applicationId);
+      if (!targetApp) {
+        res.status(404).json({ error: '找不到指定的司機案件。' });
+        return;
+      }
+      if (isFleetAffiliatedDriver(targetApp)) {
+        res.status(400).json({ error: '所屬車隊的司機不設個人服務費單，請改選「車隊」對象上傳。' });
+        return;
+      }
+    }
+
+    if (!periodTitle) {
+      res.status(400).json({ error: '請填寫服務費單期數或標題（例如：2026年12月 第1期）。' });
+      return;
+    }
+
+    const decoded = validateAndDecodePdf(body.fileDataUrl, MAX_STATEMENT_PDF_BYTES);
+    if (!decoded) {
+      res.status(400).json({ error: '服務費單必須為有效的 PDF 檔案，上限 10 MB。' });
+      return;
+    }
+
+    const storedFileName = await savePrivateDocumentFile(STATEMENTS_DIR, decoded.buffer, 'pdf');
+    const now = new Date().toISOString();
+    const id = generateStatementId(store.statements);
+    const originalName = sanitizeOriginalFileName(body.fileName, `${id}_v1.pdf`);
+
+    const fileRecord: StatementFileRecord = {
+      version: 1,
+      storedFileName,
+      originalName: originalName.toLowerCase().endsWith('.pdf') ? originalName : `${originalName}.pdf`,
+      mimeType: 'application/pdf',
+      sizeBytes: decoded.buffer.length,
+      uploadedAt: now,
+    };
+
+    const statement: ServiceStatementRecord = {
+      id,
+      targetType,
+      applicationId: targetType === 'driver' ? applicationId : '',
+      fleetId: targetType === 'fleet' ? fleetId : '',
+      periodTitle,
+      amount,
+      remark,
+      status: 'pending_confirmation',
+      currentVersion: 1,
+      currentFile: fileRecord,
+      fileHistory: [fileRecord],
+      invoice: null,
+      invoiceRemark: '',
+      paymentProof: null,
+      paymentDate: '',
+      paymentRemark: '',
+      messages: [
+        {
+          id: crypto.randomUUID(),
+          role: 'finance',
+          action: 'uploaded',
+          text:
+            remark ||
+            (targetType === 'fleet'
+              ? '已上傳第 1 版車隊服務費單 PDF，請車隊核對確認後上傳發票。'
+              : '已上傳第 1 版服務費單 PDF，請司機核對確認。'),
+          version: 1,
+          createdAt: now,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    try {
+      store.statements.unshift(statement);
+      await persistStoreAtomic(store);
+    } catch (err) {
+      store.statements = store.statements.filter((s) => s.id !== id);
+      await deletePrivatePhotoFile(STATEMENTS_DIR, storedFileName);
+      throw err;
+    }
+
+    res.status(201).json({ statement: sanitizeStatementResponse(statement, store) });
+  });
+
+  app.post('/api/admin/statements/:id/reply', requireAdminAuth, statementJsonParser, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const body = req.body ?? {};
+    const replyText = sanitizeText(body.replyText, 1000);
+    const hasNewPdf = typeof body.fileDataUrl === 'string' && body.fileDataUrl.trim().length > 0;
+    const nextAmount = typeof body.amount === 'string' ? sanitizeText(body.amount, 40) : undefined;
+
+    if (!replyText && !hasNewPdf) {
+      res.status(400).json({ error: '請輸入回覆意見或上傳新版 PDF。' });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const idx = store.statements.findIndex((s) => s.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    const existing = store.statements[idx];
+    if (existing.status === 'paid') {
+      res.status(400).json({ error: '此單據已過帳完成，無法再修改或要求重新確認。' });
+      return;
+    }
+
+    let nextVersion = existing.currentVersion;
+    let nextCurrentFile = existing.currentFile;
+    let nextFileHistory = [...(existing.fileHistory ?? [existing.currentFile])];
+    let savedNewFile: string | undefined;
+    const now = new Date().toISOString();
+    const newMessages: StatementMessageRecord[] = [];
+
+    if (hasNewPdf) {
+      const decoded = validateAndDecodePdf(body.fileDataUrl, MAX_STATEMENT_PDF_BYTES);
+      if (!decoded) {
+        res.status(400).json({ error: '新版服務費單必須為有效的 PDF 檔案，上限 10 MB。' });
+        return;
+      }
+      savedNewFile = await savePrivateDocumentFile(STATEMENTS_DIR, decoded.buffer, 'pdf');
+      nextVersion += 1;
+      const originalName = sanitizeOriginalFileName(body.fileName, `${id}_v${nextVersion}.pdf`);
+      const newFileRecord: StatementFileRecord = {
+        version: nextVersion,
+        storedFileName: savedNewFile,
+        originalName: originalName.toLowerCase().endsWith('.pdf') ? originalName : `${originalName}.pdf`,
+        mimeType: 'application/pdf',
+        sizeBytes: decoded.buffer.length,
+        uploadedAt: now,
+      };
+      nextCurrentFile = newFileRecord;
+      nextFileHistory.push(newFileRecord);
+      newMessages.push({
+        id: crypto.randomUUID(),
+        role: 'finance',
+        action: 'pdf_updated',
+        text: replyText || `已更新服務費單至第 ${nextVersion} 版，請重新核對確認。`,
+        version: nextVersion,
+        createdAt: now,
+      });
+    } else if (replyText) {
+      newMessages.push({
+        id: crypto.randomUUID(),
+        role: 'finance',
+        action: 'replied',
+        text: replyText,
+        version: existing.currentVersion,
+        createdAt: now,
+      });
+    }
+
+    const updated: ServiceStatementRecord = {
+      ...existing,
+      amount: nextAmount !== undefined ? nextAmount : existing.amount,
+      status: 'pending_confirmation',
+      currentVersion: nextVersion,
+      currentFile: nextCurrentFile,
+      fileHistory: nextFileHistory,
+      messages: [...(existing.messages ?? []), ...newMessages],
+      updatedAt: now,
+    };
+
+    try {
+      store.statements[idx] = updated;
+      await persistStoreAtomic(store);
+    } catch (err) {
+      store.statements[idx] = existing;
+      if (savedNewFile) await deletePrivatePhotoFile(STATEMENTS_DIR, savedNewFile);
+      throw err;
+    }
+
+    res.json({ statement: sanitizeStatementResponse(updated, store) });
+  });
+
+  app.post(
+    '/api/admin/statements/:id/payment-proof',
+    requireAdminAuth,
+    proofJsonParser,
+    async (req, res) => {
+      const id = sanitizeText(req.params.id, 64);
+      const body = req.body ?? {};
+      const paymentDate = sanitizeText(body.paymentDate, 32);
+      const paymentRemark = sanitizeText(body.paymentRemark, 400);
+
+      const store = await ensureStoreLoaded();
+      const idx = store.statements.findIndex((s) => s.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: '找不到指定的服務費單。' });
+        return;
+      }
+      const existing = store.statements[idx];
+      const isFleetStmt = existing.targetType === 'fleet';
+      if (isFleetStmt) {
+        if (existing.status !== 'invoice_uploaded_pending_payout' && existing.status !== 'paid') {
+          res.status(400).json({ error: '需待車隊確認並上傳發票後，才可上傳過帳憑證。' });
+          return;
+        }
+      } else if (existing.status !== 'confirmed_pending_payout' && existing.status !== 'paid') {
+        res.status(400).json({ error: '需待司機確認單據後，才可上傳過帳憑證。' });
+        return;
+      }
+
+      const decoded = validateAndDecodeProofFile(body.fileDataUrl, MAX_PAYMENT_PROOF_BYTES);
+      if (!decoded) {
+        res.status(400).json({ error: '過帳憑證必須為 JPG、PNG、WebP 或 PDF，上限 5 MB。' });
+        return;
+      }
+
+      const storedFileName = await savePrivateDocumentFile(PAYMENT_PROOFS_DIR, decoded.buffer, decoded.ext);
+      const now = new Date().toISOString();
+      const fallbackName = `${id}_proof.${decoded.ext}`;
+      const originalName = sanitizeOriginalFileName(body.fileName, fallbackName);
+      const proofRecord: StatementFileRecord = {
+        storedFileName,
+        originalName,
+        mimeType: decoded.mimeType,
+        sizeBytes: decoded.buffer.length,
+        uploadedAt: now,
+      };
+      const obsoleteProof = existing.paymentProof?.storedFileName;
+      const isReplace = existing.status === 'paid';
+
+      const updated: ServiceStatementRecord = {
+        ...existing,
+        status: 'paid',
+        paymentProof: proofRecord,
+        paymentDate: paymentDate || now.slice(0, 10),
+        paymentRemark,
+        messages: [
+          ...(existing.messages ?? []),
+          {
+            id: crypto.randomUUID(),
+            role: 'finance',
+            action: 'paid',
+            text:
+              paymentRemark ||
+              (isReplace
+                ? `已更新過帳憑證（過帳日期：${paymentDate || now.slice(0, 10)}）。`
+                : `財務已完成過帳並上傳憑證（過帳日期：${paymentDate || now.slice(0, 10)}）。`),
+            createdAt: now,
+          },
+        ],
+        updatedAt: now,
+      };
+
+      try {
+        store.statements[idx] = updated;
+        await persistStoreAtomic(store);
+      } catch (err) {
+        store.statements[idx] = existing;
+        await deletePrivatePhotoFile(PAYMENT_PROOFS_DIR, storedFileName);
+        throw err;
+      }
+      if (obsoleteProof) {
+        await deletePrivatePhotoFile(PAYMENT_PROOFS_DIR, obsoleteProof);
+      }
+
+      res.json({ statement: sanitizeStatementResponse(updated, store) });
+    }
+  );
+
+  app.get('/api/admin/statements/:id/pdf', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const versionParam = req.query.version ? parseInt(String(req.query.version), 10) : null;
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    const targetFile =
+      versionParam && !Number.isNaN(versionParam)
+        ? (stmt.fileHistory ?? []).find((f) => f.version === versionParam) ?? stmt.currentFile
+        : stmt.currentFile;
+    await sendPrivateDocument(res, STATEMENTS_DIR, targetFile, '找不到服務費單 PDF 檔案。', asAttachment);
+  });
+
+  app.get('/api/admin/statements/:id/invoice', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    await sendPrivateDocument(res, INVOICES_DIR, stmt?.invoice, '尚未上傳發票檔案。', asAttachment);
+  });
+
+  app.get('/api/admin/statements/:id/payment-proof', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    await sendPrivateDocument(
+      res,
+      PAYMENT_PROOFS_DIR,
+      stmt?.paymentProof,
+      '找不到過帳憑證檔案。',
+      asAttachment
+    );
+  });
+
+  app.delete('/api/admin/statements/:id', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const target = store.statements.find((s) => s.id === id);
+    if (!target) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    store.statements = store.statements.filter((s) => s.id !== id);
+    await persistStoreAtomic(store);
+    for (const f of target.fileHistory ?? [target.currentFile]) {
+      await deletePrivatePhotoFile(STATEMENTS_DIR, f.storedFileName);
+    }
+    if (target.invoice) {
+      await deletePrivatePhotoFile(INVOICES_DIR, target.invoice.storedFileName);
+    }
+    if (target.paymentProof) {
+      await deletePrivatePhotoFile(PAYMENT_PROOFS_DIR, target.paymentProof.storedFileName);
+    }
+    res.json({ ok: true });
+  });
+
+  // ===== Unified Portal Login (Auto-detects Driver or Fleet) =====
+
+  app.post('/api/portal/login', async (req, res) => {
+    const body = req.body ?? {};
+    const loginName = sanitizeText(body.loginName, 40);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!loginName || !password) {
+      res.status(400).json({ error: '請輸入登入帳號與密碼。' });
+      return;
+    }
+
+    const clientIp = getClientKey(req);
+    const ipLimit = checkRateLimit(`portal-ip:${clientIp}`);
+    const acctLimit = checkRateLimit(`portal:${clientIp}:${loginName.toLowerCase()}`);
+    if (!ipLimit.allowed || !acctLimit.allowed) {
+      const retry = Math.max(ipLimit.retryMinutes ?? 1, acctLimit.retryMinutes ?? 1);
+      res.status(429).json({ error: `嘗試次數過多，請於 ${retry} 分鐘後再試。` });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const lower = loginName.toLowerCase();
+
+    const driverAccount = store.driverAccounts.find((a) => a.loginNameLower === lower);
+    if (driverAccount) {
+      if (!driverAccount.enabled || !(await verifyPasswordHash(password, driverAccount.passwordHash))) {
+        recordFailedAttempt(`portal:${clientIp}:${lower}`);
+        res.status(401).json({ error: '帳號或密碼不正確，或帳戶已停用。' });
+        return;
+      }
+      failedAttempts.delete(`portal:${clientIp}:${lower}`);
+      driverAccount.lastLoginAt = new Date().toISOString();
+      await persistStoreAtomic(store);
+
+      const session = signDriverSessionToken(driverAccount);
+      const profile = store.applications.find((a) => a.id === driverAccount.applicationId);
+      const fleetDriver = isFleetAffiliatedDriver(profile);
+      const statements = fleetDriver
+        ? []
+        : store.statements
+            .filter((s) => s.targetType !== 'fleet' && s.applicationId === driverAccount.applicationId)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map((s) => sanitizeStatementResponse(s, store));
+
+      res.json({
+        role: 'driver',
+        token: session.token,
+        expiresAt: session.expiresAt,
+        account: sanitizeDriverAccountSummary(driverAccount),
+        profile: profile ? sanitizeAdminApplication(profile, store) : null,
+        statements,
+      });
+      return;
+    }
+
+    const fleetAccount = store.fleetAccounts.find((a) => a.loginNameLower === lower);
+    if (fleetAccount) {
+      if (!fleetAccount.enabled || !(await verifyPasswordHash(password, fleetAccount.passwordHash))) {
+        recordFailedAttempt(`portal:${clientIp}:${lower}`);
+        res.status(401).json({ error: '帳號或密碼不正確，或帳戶已停用。' });
+        return;
+      }
+      failedAttempts.delete(`portal:${clientIp}:${lower}`);
+      fleetAccount.lastLoginAt = new Date().toISOString();
+      await persistStoreAtomic(store);
+
+      const session = signFleetSessionToken(fleetAccount);
+      const fleet = store.fleets.find((f) => f.id === fleetAccount.fleetId);
+      const statements = store.statements
+        .filter((s) => s.targetType === 'fleet' && s.fleetId === fleetAccount.fleetId)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((s) => sanitizeStatementResponse(s, store));
+
+      res.json({
+        role: 'fleet',
+        token: session.token,
+        expiresAt: session.expiresAt,
+        account: sanitizeFleetAccountSummary(fleetAccount),
+        fleet: fleet ? sanitizeFleetResponse(fleet, store) : null,
+        statements,
+      });
+      return;
+    }
+
+    recordFailedAttempt(`portal:${clientIp}:${lower}`);
+    res.status(401).json({ error: '帳號或密碼不正確，或帳戶已停用。' });
+  });
+
+  app.post('/api/portal/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      revokedTokens.add(token);
+      if (revokedTokens.size > 1000) revokedTokens.clear();
+    }
+    res.json({ ok: true });
+  });
+
+  // ===== Driver Portal Authentication & Protected Endpoints =====
+
+  app.post('/api/driver/login', async (req, res) => {
+    const body = req.body ?? {};
+    const loginName = sanitizeText(body.loginName, 40);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!loginName || !password) {
+      res.status(400).json({ error: '請輸入登入帳號與密碼。' });
+      return;
+    }
+
+    const clientIp = getClientKey(req);
+    const ipLimit = checkRateLimit(`driver-ip:${clientIp}`);
+    const acctLimit = checkRateLimit(`driver:${clientIp}:${loginName.toLowerCase()}`);
+    if (!ipLimit.allowed || !acctLimit.allowed) {
+      const retry = Math.max(ipLimit.retryMinutes ?? 1, acctLimit.retryMinutes ?? 1);
+      res.status(429).json({ error: `嘗試次數過多，請於 ${retry} 分鐘後再試。` });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const accountIdx = store.driverAccounts.findIndex(
+      (a) => a.loginNameLower === loginName.toLowerCase()
+    );
+    const account = accountIdx >= 0 ? store.driverAccounts[accountIdx] : null;
+    if (!account || !account.enabled || !(await verifyPasswordHash(password, account.passwordHash))) {
+      recordFailedAttempt(`driver:${clientIp}:${loginName.toLowerCase()}`);
+      res.status(401).json({ error: '帳號或密碼不正確，或帳戶已停用。' });
+      return;
+    }
+
+    failedAttempts.delete(`driver:${clientIp}:${loginName.toLowerCase()}`);
+    account.lastLoginAt = new Date().toISOString();
+    await persistStoreAtomic(store);
+
+    const session = signDriverSessionToken(account);
+    const profile = store.applications.find((a) => a.id === account.applicationId);
+    const fleetDriver = isFleetAffiliatedDriver(profile);
+    const statements = fleetDriver
+      ? []
+      : store.statements
+          .filter((s) => s.targetType !== 'fleet' && s.applicationId === account.applicationId)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .map((s) => sanitizeStatementResponse(s, store));
+
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      account: sanitizeDriverAccountSummary(account),
+      profile: profile ? sanitizeAdminApplication(profile, store) : null,
+      statements,
+    });
+  });
+
+  app.post('/api/driver/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      revokedTokens.add(token);
+      if (revokedTokens.size > 1000) revokedTokens.clear();
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/driver/me', requireDriverAuth, async (_req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string; loginName: string };
+    const store = await ensureStoreLoaded();
+    const account = store.driverAccounts.find((a) => a.applicationId === auth.applicationId);
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (!profile) {
+      res.status(404).json({ error: '找不到司機入職資料。' });
+      return;
+    }
+    const fleetDriver = isFleetAffiliatedDriver(profile);
+    const statements = fleetDriver
+      ? []
+      : store.statements
+          .filter((s) => s.targetType !== 'fleet' && s.applicationId === auth.applicationId)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .map((s) => sanitizeStatementResponse(s, store));
+
+    res.json({
+      account: sanitizeDriverAccountSummary(account),
+      profile: sanitizeAdminApplication(profile, store),
+      statements,
+    });
+  });
+
+  app.get('/api/driver/me/id-photo', requireDriverAuth, async (_req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    await sendPrivatePhoto(res, ID_PHOTOS_DIR, profile?.idPhotoFileName, '找不到身份證相片。');
+  });
+
+  app.get('/api/driver/me/bank-card-photo', requireDriverAuth, async (_req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    await sendPrivatePhoto(
+      res,
+      BANK_CARD_PHOTOS_DIR,
+      profile?.bankCardPhotoFileName,
+      '找不到銀行咭相片。'
+    );
+  });
+
+  app.get('/api/driver/statements', requireDriverAuth, async (_req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (isFleetAffiliatedDriver(profile)) {
+      res.status(403).json({ error: '所屬車隊的司機不設個人服務費單，單據由車隊統一提供。' });
+      return;
+    }
+    const statements = store.statements
+      .filter((s) => s.targetType !== 'fleet' && s.applicationId === auth.applicationId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((s) => sanitizeStatementResponse(s, store));
+    res.json({ statements });
+  });
+
+  app.get('/api/driver/statements/:id/pdf', requireDriverAuth, async (req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const versionParam = req.query.version ? parseInt(String(req.query.version), 10) : null;
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (isFleetAffiliatedDriver(profile)) {
+      res.status(403).json({ error: '所屬車隊的司機不設個人服務費單，單據由車隊統一提供。' });
+      return;
+    }
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt || stmt.targetType === 'fleet' || stmt.applicationId !== auth.applicationId) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    const targetFile =
+      versionParam && !Number.isNaN(versionParam)
+        ? (stmt.fileHistory ?? []).find((f) => f.version === versionParam) ?? stmt.currentFile
+        : stmt.currentFile;
+    await sendPrivateDocument(res, STATEMENTS_DIR, targetFile, '找不到服務費單 PDF 檔案。', asAttachment);
+  });
+
+  app.get('/api/driver/statements/:id/payment-proof', requireDriverAuth, async (req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (isFleetAffiliatedDriver(profile)) {
+      res.status(403).json({ error: '所屬車隊的司機不設個人服務費單，單據由車隊統一提供。' });
+      return;
+    }
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt || stmt.targetType === 'fleet' || stmt.applicationId !== auth.applicationId) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    await sendPrivateDocument(
+      res,
+      PAYMENT_PROOFS_DIR,
+      stmt.paymentProof,
+      '尚未上傳過帳憑證。',
+      asAttachment
+    );
+  });
+
+  app.post('/api/driver/statements/:id/feedback', requireDriverAuth, async (req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const message = sanitizeText(req.body?.message, 1000);
+    if (!message) {
+      res.status(400).json({ error: '請輸入反饋意見或疑問內容。' });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (isFleetAffiliatedDriver(profile)) {
+      res.status(403).json({ error: '所屬車隊的司機不設個人服務費單，單據由車隊統一提供。' });
+      return;
+    }
+    const idx = store.statements.findIndex((s) => s.id === id);
+    if (
+      idx === -1 ||
+      store.statements[idx].targetType === 'fleet' ||
+      store.statements[idx].applicationId !== auth.applicationId
+    ) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    const existing = store.statements[idx];
+    if (existing.status !== 'pending_confirmation' && existing.status !== 'feedback_submitted') {
+      res.status(400).json({ error: '此單據已確認或已過帳，如需協助請聯絡專員。' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: ServiceStatementRecord = {
+      ...existing,
+      status: 'feedback_submitted',
+      messages: [
+        ...(existing.messages ?? []),
+        {
+          id: crypto.randomUUID(),
+          role: 'driver',
+          action: 'feedback',
+          text: message,
+          version: existing.currentVersion,
+          createdAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    store.statements[idx] = updated;
+    await persistStoreAtomic(store);
+    res.json({ statement: sanitizeStatementResponse(updated, store) });
+  });
+
+  app.post('/api/driver/statements/:id/confirm', requireDriverAuth, async (req, res) => {
+    const auth = res.locals.driverAuth as { applicationId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const note = sanitizeText(req.body?.note, 300);
+
+    const store = await ensureStoreLoaded();
+    const profile = store.applications.find((a) => a.id === auth.applicationId);
+    if (isFleetAffiliatedDriver(profile)) {
+      res.status(403).json({ error: '所屬車隊的司機不設個人服務費單，單據由車隊統一提供。' });
+      return;
+    }
+    const idx = store.statements.findIndex((s) => s.id === id);
+    if (
+      idx === -1 ||
+      store.statements[idx].targetType === 'fleet' ||
+      store.statements[idx].applicationId !== auth.applicationId
+    ) {
+      res.status(404).json({ error: '找不到指定的服務費單。' });
+      return;
+    }
+    const existing = store.statements[idx];
+    if (existing.status === 'confirmed_pending_payout' || existing.status === 'paid') {
+      res.json({ statement: sanitizeStatementResponse(existing, store) });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: ServiceStatementRecord = {
+      ...existing,
+      status: 'confirmed_pending_payout',
+      messages: [
+        ...(existing.messages ?? []),
+        {
+          id: crypto.randomUUID(),
+          role: 'driver',
+          action: 'confirmed',
+          text: note || `司機已確認第 ${existing.currentVersion} 版服務費單無誤，等待財務過帳。`,
+          version: existing.currentVersion,
+          createdAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    store.statements[idx] = updated;
+    await persistStoreAtomic(store);
+    res.json({ statement: sanitizeStatementResponse(updated, store) });
+  });
+
+  // ===== Fleet Portal Protected Endpoints =====
+
+  app.get('/api/fleet/me', requireFleetAuth, async (_req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string; loginName: string };
+    const store = await ensureStoreLoaded();
+    const account = store.fleetAccounts.find((a) => a.fleetId === auth.fleetId);
+    const fleet = store.fleets.find((f) => f.id === auth.fleetId);
+    if (!fleet) {
+      res.status(404).json({ error: '找不到車隊資料。' });
+      return;
+    }
+    const statements = store.statements
+      .filter((s) => s.targetType === 'fleet' && s.fleetId === auth.fleetId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((s) => sanitizeStatementResponse(s, store));
+
+    res.json({
+      account: sanitizeFleetAccountSummary(account),
+      fleet: sanitizeFleetResponse(fleet, store),
+      statements,
+    });
+  });
+
+  app.get('/api/fleet/statements', requireFleetAuth, async (_req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const store = await ensureStoreLoaded();
+    const statements = store.statements
+      .filter((s) => s.targetType === 'fleet' && s.fleetId === auth.fleetId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((s) => sanitizeStatementResponse(s, store));
+    res.json({ statements });
+  });
+
+  app.get('/api/fleet/statements/:id/pdf', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const versionParam = req.query.version ? parseInt(String(req.query.version), 10) : null;
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt || stmt.targetType !== 'fleet' || stmt.fleetId !== auth.fleetId) {
+      res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+      return;
+    }
+    const targetFile =
+      versionParam && !Number.isNaN(versionParam)
+        ? (stmt.fileHistory ?? []).find((f) => f.version === versionParam) ?? stmt.currentFile
+        : stmt.currentFile;
+    await sendPrivateDocument(res, STATEMENTS_DIR, targetFile, '找不到服務費單 PDF 檔案。', asAttachment);
+  });
+
+  app.get('/api/fleet/statements/:id/invoice', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt || stmt.targetType !== 'fleet' || stmt.fleetId !== auth.fleetId) {
+      res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+      return;
+    }
+    await sendPrivateDocument(res, INVOICES_DIR, stmt.invoice, '尚未上傳發票檔案。', asAttachment);
+  });
+
+  app.get('/api/fleet/statements/:id/payment-proof', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const stmt = store.statements.find((s) => s.id === id);
+    if (!stmt || stmt.targetType !== 'fleet' || stmt.fleetId !== auth.fleetId) {
+      res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+      return;
+    }
+    await sendPrivateDocument(
+      res,
+      PAYMENT_PROOFS_DIR,
+      stmt.paymentProof,
+      '尚未上傳過帳憑證。',
+      asAttachment
+    );
+  });
+
+  app.post('/api/fleet/statements/:id/feedback', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const message = sanitizeText(req.body?.message, 1000);
+    if (!message) {
+      res.status(400).json({ error: '請輸入反饋意見或疑問內容。' });
+      return;
+    }
+
+    const store = await ensureStoreLoaded();
+    const idx = store.statements.findIndex((s) => s.id === id);
+    if (
+      idx === -1 ||
+      store.statements[idx].targetType !== 'fleet' ||
+      store.statements[idx].fleetId !== auth.fleetId
+    ) {
+      res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+      return;
+    }
+    const existing = store.statements[idx];
+    if (existing.status !== 'pending_confirmation' && existing.status !== 'feedback_submitted') {
+      res.status(400).json({ error: '此單據已確認或已過帳，如需協助請聯絡專員。' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: ServiceStatementRecord = {
+      ...existing,
+      status: 'feedback_submitted',
+      messages: [
+        ...(existing.messages ?? []),
+        {
+          id: crypto.randomUUID(),
+          role: 'fleet',
+          action: 'feedback',
+          text: message,
+          version: existing.currentVersion,
+          createdAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    store.statements[idx] = updated;
+    await persistStoreAtomic(store);
+    res.json({ statement: sanitizeStatementResponse(updated, store) });
+  });
+
+  app.post('/api/fleet/statements/:id/confirm', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const id = sanitizeText(req.params.id, 64);
+    const note = sanitizeText(req.body?.note, 300);
+
+    const store = await ensureStoreLoaded();
+    const idx = store.statements.findIndex((s) => s.id === id);
+    if (
+      idx === -1 ||
+      store.statements[idx].targetType !== 'fleet' ||
+      store.statements[idx].fleetId !== auth.fleetId
+    ) {
+      res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+      return;
+    }
+    const existing = store.statements[idx];
+    if (
+      existing.status === 'confirmed_pending_invoice' ||
+      existing.status === 'invoice_uploaded_pending_payout' ||
+      existing.status === 'paid'
+    ) {
+      res.json({ statement: sanitizeStatementResponse(existing, store) });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: ServiceStatementRecord = {
+      ...existing,
+      status: 'confirmed_pending_invoice',
+      messages: [
+        ...(existing.messages ?? []),
+        {
+          id: crypto.randomUUID(),
+          role: 'fleet',
+          action: 'confirmed',
+          text: note || `車隊已確認第 ${existing.currentVersion} 版服務費單無誤，請上傳發票以安排過帳。`,
+          version: existing.currentVersion,
+          createdAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    store.statements[idx] = updated;
+    await persistStoreAtomic(store);
+    res.json({ statement: sanitizeStatementResponse(updated, store) });
+  });
+
+  app.post(
+    '/api/fleet/statements/:id/invoice',
+    requireFleetAuth,
+    invoiceJsonParser,
+    async (req, res) => {
+      const auth = res.locals.fleetAuth as { fleetId: string };
+      const id = sanitizeText(req.params.id, 64);
+      const body = req.body ?? {};
+      const invoiceRemark = sanitizeText(body.remark, 400);
+
+      const store = await ensureStoreLoaded();
+      const idx = store.statements.findIndex((s) => s.id === id);
+      if (
+        idx === -1 ||
+        store.statements[idx].targetType !== 'fleet' ||
+        store.statements[idx].fleetId !== auth.fleetId
+      ) {
+        res.status(404).json({ error: '找不到指定的車隊服務費單。' });
+        return;
+      }
+      const existing = store.statements[idx];
+      if (
+        existing.status !== 'confirmed_pending_invoice' &&
+        existing.status !== 'invoice_uploaded_pending_payout'
+      ) {
+        res.status(400).json({ error: '請先確認服務費單無誤後再上傳發票；已過帳單據無法更改發票。' });
+        return;
+      }
+
+      const decoded = validateAndDecodeProofFile(body.fileDataUrl, MAX_INVOICE_BYTES);
+      if (!decoded) {
+        res.status(400).json({ error: '發票必須為有效的 PDF、JPG、PNG 或 WebP 檔案，上限 10 MB。' });
+        return;
+      }
+
+      const storedFileName = await savePrivateDocumentFile(INVOICES_DIR, decoded.buffer, decoded.ext);
+      const now = new Date().toISOString();
+      const fallbackName = `${id}_invoice.${decoded.ext}`;
+      const originalName = sanitizeOriginalFileName(body.fileName, fallbackName);
+      const invoiceRecord: StatementFileRecord = {
+        storedFileName,
+        originalName,
+        mimeType: decoded.mimeType,
+        sizeBytes: decoded.buffer.length,
+        uploadedAt: now,
+      };
+      const obsoleteInvoice = existing.invoice?.storedFileName;
+      const isReplace = Boolean(obsoleteInvoice);
+
+      const updated: ServiceStatementRecord = {
+        ...existing,
+        status: 'invoice_uploaded_pending_payout',
+        invoice: invoiceRecord,
+        invoiceRemark,
+        messages: [
+          ...(existing.messages ?? []),
+          {
+            id: crypto.randomUUID(),
+            role: 'fleet',
+            action: 'invoice_uploaded',
+            text:
+              invoiceRemark ||
+              (isReplace
+                ? `車隊已更新發票（${originalName}），等待財務核對過帳。`
+                : `車隊已上傳發票（${originalName}），等待財務核對過帳。`),
+            createdAt: now,
+          },
+        ],
+        updatedAt: now,
+      };
+
+      try {
+        store.statements[idx] = updated;
+        await persistStoreAtomic(store);
+      } catch (err) {
+        store.statements[idx] = existing;
+        await deletePrivatePhotoFile(INVOICES_DIR, storedFileName);
+        throw err;
+      }
+      if (obsoleteInvoice) {
+        await deletePrivatePhotoFile(INVOICES_DIR, obsoleteInvoice);
+      }
+
+      res.json({ statement: sanitizeStatementResponse(updated, store) });
+    }
+  );
 
   // ===== Static Assets / Vite =====
 

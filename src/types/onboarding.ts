@@ -133,6 +133,7 @@ export interface DriverApplication {
   thirdAppAccount: string;
   thirdAppTempPassword: string;
   specialistNote: string;
+  driverAccount?: DriverAccountSummary | null;
 }
 
 export interface SubmitApplicationPayload {
@@ -197,12 +198,163 @@ export function isAppVisibleToDrivers(config: ManagedAppConfig): boolean {
   return config.enabled && config.visibleToDrivers !== false;
 }
 
+export interface DriverAccountSummary {
+  applicationId: string;
+  loginName: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export type FleetStatus = 'pending_review' | 'needs_info' | 'approved' | 'suspended';
+
+export const FLEET_STATUS_ORDER: FleetStatus[] = [
+  'pending_review',
+  'needs_info',
+  'approved',
+  'suspended',
+];
+
+export const FLEET_STATUS_LABELS: Record<FleetStatus, string> = {
+  pending_review: '待專員審核',
+  needs_info: '需補件／核對',
+  approved: '已核准',
+  suspended: '已停用',
+};
+
+export interface FleetAccountSummary {
+  fleetId: string;
+  loginName: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export interface FleetApplication {
+  id: string;
+  companyName: string;
+  shortName: string;
+  contactName: string;
+  phone: string;
+  status: FleetStatus;
+  specialistNote: string;
+  createdAt: string;
+  updatedAt: string;
+  fleetAccount?: FleetAccountSummary | null;
+}
+
+export interface SubmitFleetPayload {
+  companyName: string;
+  shortName: string;
+  contactName: string;
+  phone: string;
+}
+
+export type PortalRole = 'driver' | 'fleet';
+
+export type StatementTargetType = 'driver' | 'fleet';
+
+export type StatementStatus =
+  | 'pending_confirmation'
+  | 'feedback_submitted'
+  | 'confirmed_pending_payout'
+  | 'confirmed_pending_invoice'
+  | 'invoice_uploaded_pending_payout'
+  | 'paid';
+
+export const STATEMENT_STATUS_ORDER: StatementStatus[] = [
+  'pending_confirmation',
+  'feedback_submitted',
+  'confirmed_pending_payout',
+  'confirmed_pending_invoice',
+  'invoice_uploaded_pending_payout',
+  'paid',
+];
+
+export const DRIVER_STATEMENT_STATUS_ORDER: StatementStatus[] = [
+  'pending_confirmation',
+  'feedback_submitted',
+  'confirmed_pending_payout',
+  'paid',
+];
+
+export const FLEET_STATEMENT_STATUS_ORDER: StatementStatus[] = [
+  'pending_confirmation',
+  'feedback_submitted',
+  'confirmed_pending_invoice',
+  'invoice_uploaded_pending_payout',
+  'paid',
+];
+
+export const STATEMENT_STATUS_LABELS: Record<StatementStatus, string> = {
+  pending_confirmation: '待確認',
+  feedback_submitted: '有反饋待回覆',
+  confirmed_pending_payout: '已確認待過帳',
+  confirmed_pending_invoice: '已確認待上傳發票',
+  invoice_uploaded_pending_payout: '已上傳發票待過帳',
+  paid: '已過帳',
+};
+
+export type StatementMessageAction =
+  | 'uploaded'
+  | 'feedback'
+  | 'replied'
+  | 'pdf_updated'
+  | 'confirmed'
+  | 'invoice_uploaded'
+  | 'paid';
+
+export interface StatementMessage {
+  id: string;
+  role: 'driver' | 'fleet' | 'finance';
+  action: StatementMessageAction;
+  text: string;
+  version?: number;
+  createdAt: string;
+}
+
+export interface StatementFileMeta {
+  version?: number;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+export interface ServiceStatement {
+  id: string;
+  targetType: StatementTargetType;
+  applicationId: string;
+  driverName: string;
+  licensePlate: string;
+  fleetId?: string;
+  fleetCompanyName?: string;
+  fleetShortName?: string;
+  periodTitle: string;
+  amount: string;
+  remark: string;
+  status: StatementStatus;
+  currentVersion: number;
+  currentFile: StatementFileMeta;
+  fileHistory: StatementFileMeta[];
+  invoice?: StatementFileMeta | null;
+  invoiceRemark?: string;
+  paymentProof?: StatementFileMeta | null;
+  paymentDate?: string;
+  paymentRemark?: string;
+  messages: StatementMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface EmailNotificationConfig {
   enabled: boolean;
   recipients: string[];
 }
 
-export type AppView = 'onboard' | 'status' | 'guide' | 'admin';
+export type AppView = 'onboard' | 'status' | 'driver' | 'guide' | 'admin';
 
 /**
  * Validates external download URLs to ensure only http/https schemes are rendered in links.
