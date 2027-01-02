@@ -24,13 +24,17 @@ const BANK_CARD_PHOTOS_DIR = path.resolve(DATA_DIR, 'bank_card_photos');
 const STATEMENTS_DIR = path.resolve(DATA_DIR, 'statements');
 const INVOICES_DIR = path.resolve(DATA_DIR, 'invoices');
 const PAYMENT_PROOFS_DIR = path.resolve(DATA_DIR, 'payment_proofs');
+const FLEET_BR_DIR = path.resolve(DATA_DIR, 'fleet_br');
+const FLEET_BANK_PROOFS_DIR = path.resolve(DATA_DIR, 'fleet_bank_proofs');
 if (
   !DB_FILE_PATH.startsWith(DATA_DIR + path.sep) ||
   !ID_PHOTOS_DIR.startsWith(DATA_DIR + path.sep) ||
   !BANK_CARD_PHOTOS_DIR.startsWith(DATA_DIR + path.sep) ||
   !STATEMENTS_DIR.startsWith(DATA_DIR + path.sep) ||
   !INVOICES_DIR.startsWith(DATA_DIR + path.sep) ||
-  !PAYMENT_PROOFS_DIR.startsWith(DATA_DIR + path.sep)
+  !PAYMENT_PROOFS_DIR.startsWith(DATA_DIR + path.sep) ||
+  !FLEET_BR_DIR.startsWith(DATA_DIR + path.sep) ||
+  !FLEET_BANK_PROOFS_DIR.startsWith(DATA_DIR + path.sep)
 ) {
   throw new Error('Invalid DATA_DIR path configuration.');
 }
@@ -39,8 +43,11 @@ const MAX_ID_PHOTO_BYTES = 1024 * 1024; // 1 MB exact server limit
 const MAX_STATEMENT_PDF_BYTES = 10 * 1024 * 1024; // 10 MB PDF limit
 const MAX_INVOICE_BYTES = 10 * 1024 * 1024; // 10 MB invoice PDF/JPG/PNG/WebP limit
 const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB JPG/PNG/WebP/PDF limit
+const MAX_FLEET_BR_BYTES = 10 * 1024 * 1024; // 10 MB BR PDF/JPG/PNG/WebP limit
+const MAX_FLEET_BANK_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB bank proof JPG/PNG/WebP/PDF limit
 const DRIVER_LOGIN_REGEX = /^[A-Za-z0-9._@-]{3,40}$/;
 const VALID_FLEET_STATUSES = new Set(['pending_review', 'needs_info', 'approved', 'suspended']);
+const VALID_FLEET_PAYMENT_METHODS = new Set(['cheque', 'bank_transfer']);
 const VALID_VEHICLE_TYPES = new Set(['Van', '5.5噸', '9噸']);
 const VALID_STATUSES = new Set(['pending_review', 'uid_issue', 'ready_to_provision', 'completed']);
 const VALID_AFFILIATION_TYPES = new Set(['personal', 'company', 'fleet']);
@@ -132,6 +139,12 @@ interface FleetApplicationRecord {
   shortName: string;
   contactName: string;
   phone: string;
+  paymentMethod?: 'cheque' | 'bank_transfer';
+  bankName?: string;
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  brDocument?: StatementFileRecord;
+  bankProofDocument?: StatementFileRecord;
   status: 'pending_review' | 'needs_info' | 'approved' | 'suspended';
   specialistNote: string;
   createdAt: string;
@@ -639,8 +652,11 @@ function sanitizeFleetAccountSummary(account?: FleetAccountRecord | null) {
 
 function sanitizeFleetResponse(fleet: FleetApplicationRecord, store?: ServerStore) {
   const account = store?.fleetAccounts.find((acc) => acc.fleetId === fleet.id);
+  const { brDocument, bankProofDocument, ...rest } = fleet;
   return {
-    ...fleet,
+    ...rest,
+    brDocument: brDocument ? sanitizeStatementFileMeta(brDocument) : null,
+    bankProofDocument: bankProofDocument ? sanitizeStatementFileMeta(bankProofDocument) : null,
     fleetAccount: sanitizeFleetAccountSummary(account),
   };
 }
@@ -1244,7 +1260,16 @@ async function startServer() {
   await ensureStoreLoaded();
 
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  const defaultJsonParser = express.json({ limit: '4mb' });
+  const largeUploadRouteRegex =
+    /^\/api\/(fleets|admin\/fleets\/[^/]+\/(br|bank-proof)|admin\/statements(\/[^/]+\/(reply|payment-proof))?|fleet\/statements\/[^/]+\/invoice)$/;
+  app.use((req, res, next) => {
+    if (largeUploadRouteRegex.test(req.path)) {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -2134,35 +2159,132 @@ async function startServer() {
 
   // ===== Public: Fleet Onboarding Registration =====
 
-  app.post('/api/fleets', async (req, res) => {
+  const fleetOnboardingJsonParser = express.json({ limit: '24mb' });
+  const fleetDocJsonParser = express.json({ limit: '16mb' });
+
+  app.post('/api/fleets', fleetOnboardingJsonParser, async (req, res) => {
     const body = req.body ?? {};
     const companyName = sanitizeText(body.companyName, 120);
     const shortName = sanitizeText(body.shortName, 40);
     const contactName = sanitizeText(body.contactName, 60);
     const phone = sanitizeText(body.phone, 40);
+    const paymentMethodRaw = typeof body.paymentMethod === 'string' ? body.paymentMethod : '';
 
     if (!companyName || !shortName || !contactName || !phone) {
       res.status(400).json({ error: '請完整填寫公司名稱、簡稱、聯絡人與電話。' });
       return;
     }
+    if (!VALID_FLEET_PAYMENT_METHODS.has(paymentMethodRaw)) {
+      res.status(400).json({ error: '請選擇支付方式（支票或銀行過帳）。' });
+      return;
+    }
+
+    const paymentMethod = paymentMethodRaw as 'cheque' | 'bank_transfer';
+    const bankName = paymentMethod === 'bank_transfer' ? sanitizeText(body.bankName, 80) : '';
+    const bankAccountName =
+      paymentMethod === 'bank_transfer' ? sanitizeText(body.bankAccountName, 100) : '';
+    const bankAccountNumber =
+      paymentMethod === 'bank_transfer' ? sanitizeText(body.bankAccountNumber, 60) : '';
+
+    if (paymentMethod === 'bank_transfer') {
+      if (!bankName || !bankAccountName || !bankAccountNumber) {
+        res.status(400).json({ error: '選擇銀行過帳時，請完整填寫銀行名稱、戶口名稱與戶口號碼。' });
+        return;
+      }
+    }
+
+    const hasBrInput = typeof body.brFileDataUrl === 'string' && body.brFileDataUrl.trim().length > 0;
+    const hasBankProofInput =
+      paymentMethod === 'bank_transfer' &&
+      typeof body.bankProofFileDataUrl === 'string' &&
+      body.bankProofFileDataUrl.trim().length > 0;
+
+    let decodedBr: ReturnType<typeof validateAndDecodeProofFile> = null;
+    if (hasBrInput) {
+      decodedBr = validateAndDecodeProofFile(body.brFileDataUrl, MAX_FLEET_BR_BYTES);
+      if (!decodedBr) {
+        res.status(400).json({ error: 'BR（商業登記證）必須為有效的 PDF、JPG、PNG 或 WebP 檔案，上限 10 MB。' });
+        return;
+      }
+    }
+
+    let decodedBankProof: ReturnType<typeof validateAndDecodeProofFile> = null;
+    if (hasBankProofInput) {
+      decodedBankProof = validateAndDecodeProofFile(body.bankProofFileDataUrl, MAX_FLEET_BANK_PROOF_BYTES);
+      if (!decodedBankProof) {
+        res.status(400).json({ error: '銀行證明相片必須為有效的 JPG、PNG、WebP 或 PDF 檔案，上限 5 MB。' });
+        return;
+      }
+    }
 
     const store = await ensureStoreLoaded();
     const now = new Date().toISOString();
-    const fleet: FleetApplicationRecord = {
-      id: generateFleetId(store.fleets),
-      companyName,
-      shortName,
-      contactName,
-      phone,
-      status: 'pending_review',
-      specialistNote: '',
-      createdAt: now,
-      updatedAt: now,
-    };
+    const fleetId = generateFleetId(store.fleets);
 
-    store.fleets.unshift(fleet);
-    await persistStoreAtomic(store);
-    res.status(201).json({ fleet: sanitizeFleetResponse(fleet, store) });
+    let brDocument: StatementFileRecord | undefined;
+    let bankProofDocument: StatementFileRecord | undefined;
+    const createdFiles: Array<{ dir: string; fileName: string }> = [];
+
+    try {
+      if (decodedBr) {
+        const storedBrName = await savePrivateDocumentFile(FLEET_BR_DIR, decodedBr.buffer, decodedBr.ext);
+        createdFiles.push({ dir: FLEET_BR_DIR, fileName: storedBrName });
+        brDocument = {
+          storedFileName: storedBrName,
+          originalName: sanitizeOriginalFileName(body.brFileName, `${fleetId}_BR.${decodedBr.ext}`),
+          mimeType: decodedBr.mimeType,
+          sizeBytes: decodedBr.buffer.length,
+          uploadedAt: now,
+        };
+      }
+
+      if (decodedBankProof) {
+        const storedProofName = await savePrivateDocumentFile(
+          FLEET_BANK_PROOFS_DIR,
+          decodedBankProof.buffer,
+          decodedBankProof.ext
+        );
+        createdFiles.push({ dir: FLEET_BANK_PROOFS_DIR, fileName: storedProofName });
+        bankProofDocument = {
+          storedFileName: storedProofName,
+          originalName: sanitizeOriginalFileName(
+            body.bankProofFileName,
+            `${fleetId}_bank_proof.${decodedBankProof.ext}`
+          ),
+          mimeType: decodedBankProof.mimeType,
+          sizeBytes: decodedBankProof.buffer.length,
+          uploadedAt: now,
+        };
+      }
+
+      const fleet: FleetApplicationRecord = {
+        id: fleetId,
+        companyName,
+        shortName,
+        contactName,
+        phone,
+        paymentMethod,
+        bankName,
+        bankAccountName,
+        bankAccountNumber,
+        brDocument,
+        bankProofDocument,
+        status: 'pending_review',
+        specialistNote: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      store.fleets.unshift(fleet);
+      await persistStoreAtomic(store);
+      res.status(201).json({ fleet: sanitizeFleetResponse(fleet, store) });
+    } catch (err) {
+      store.fleets = store.fleets.filter((f) => f.id !== fleetId);
+      for (const item of createdFiles) {
+        await deletePrivatePhotoFile(item.dir, item.fileName);
+      }
+      throw err;
+    }
   });
 
   // ===== Admin: Fleet Onboarding & Account Management =====
@@ -2207,18 +2329,222 @@ async function startServer() {
       return;
     }
 
+    let nextPaymentMethod = existing.paymentMethod;
+    if (body.paymentMethod !== undefined && body.paymentMethod !== '') {
+      if (typeof body.paymentMethod !== 'string' || !VALID_FLEET_PAYMENT_METHODS.has(body.paymentMethod)) {
+        res.status(400).json({ error: '無效的支付方式（僅支援支票或銀行過帳）。' });
+        return;
+      }
+      nextPaymentMethod = body.paymentMethod as 'cheque' | 'bank_transfer';
+    } else if (body.paymentMethod === '') {
+      nextPaymentMethod = undefined;
+    }
+
+    let nextBankName = existing.bankName ?? '';
+    let nextBankAccountName = existing.bankAccountName ?? '';
+    let nextBankAccountNumber = existing.bankAccountNumber ?? '';
+
+    if (typeof body.bankName === 'string') nextBankName = sanitizeText(body.bankName, 80);
+    if (typeof body.bankAccountName === 'string') {
+      nextBankAccountName = sanitizeText(body.bankAccountName, 100);
+    }
+    if (typeof body.bankAccountNumber === 'string') {
+      nextBankAccountNumber = sanitizeText(body.bankAccountNumber, 60);
+    }
+
+    if (nextPaymentMethod === 'bank_transfer') {
+      if (!nextBankName || !nextBankAccountName || !nextBankAccountNumber) {
+        res.status(400).json({ error: '選擇銀行過帳時，請完整填寫銀行名稱、戶口名稱與戶口號碼。' });
+        return;
+      }
+    }
+
     const updated: FleetApplicationRecord = {
       ...existing,
       companyName,
       shortName,
       contactName,
       phone,
+      paymentMethod: nextPaymentMethod,
+      bankName: nextBankName,
+      bankAccountName: nextBankAccountName,
+      bankAccountNumber: nextBankAccountNumber,
       specialistNote,
       status: statusRaw as FleetApplicationRecord['status'],
       updatedAt: new Date().toISOString(),
     };
     store.fleets[idx] = updated;
     await persistStoreAtomic(store);
+    res.json({ fleet: sanitizeFleetResponse(updated, store) });
+  });
+
+  app.get('/api/admin/fleets/:id/br', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const fleet = store.fleets.find((f) => f.id === id);
+    if (!fleet) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    await sendPrivateDocument(res, FLEET_BR_DIR, fleet.brDocument, '此車隊尚未上傳 BR（商業登記證）。', asAttachment);
+  });
+
+  app.put('/api/admin/fleets/:id/br', requireAdminAuth, fleetDocJsonParser, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.fleets.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    const body = req.body ?? {};
+    const decoded = validateAndDecodeProofFile(body.fileDataUrl, MAX_FLEET_BR_BYTES);
+    if (!decoded) {
+      res.status(400).json({ error: 'BR（商業登記證）必須為有效的 PDF、JPG、PNG 或 WebP 檔案，上限 10 MB。' });
+      return;
+    }
+
+    const existing = store.fleets[idx];
+    const storedFileName = await savePrivateDocumentFile(FLEET_BR_DIR, decoded.buffer, decoded.ext);
+    const now = new Date().toISOString();
+    const obsoleteFile = existing.brDocument?.storedFileName;
+    const updated: FleetApplicationRecord = {
+      ...existing,
+      brDocument: {
+        storedFileName,
+        originalName: sanitizeOriginalFileName(body.fileName, `${id}_BR.${decoded.ext}`),
+        mimeType: decoded.mimeType,
+        sizeBytes: decoded.buffer.length,
+        uploadedAt: now,
+      },
+      updatedAt: now,
+    };
+
+    try {
+      store.fleets[idx] = updated;
+      await persistStoreAtomic(store);
+    } catch (err) {
+      store.fleets[idx] = existing;
+      await deletePrivatePhotoFile(FLEET_BR_DIR, storedFileName);
+      throw err;
+    }
+    if (obsoleteFile) {
+      await deletePrivatePhotoFile(FLEET_BR_DIR, obsoleteFile);
+    }
+    res.json({ fleet: sanitizeFleetResponse(updated, store) });
+  });
+
+  app.delete('/api/admin/fleets/:id/br', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.fleets.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    const existing = store.fleets[idx];
+    const obsoleteFile = existing.brDocument?.storedFileName;
+    const updated: FleetApplicationRecord = {
+      ...existing,
+      brDocument: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    store.fleets[idx] = updated;
+    await persistStoreAtomic(store);
+    if (obsoleteFile) {
+      await deletePrivatePhotoFile(FLEET_BR_DIR, obsoleteFile);
+    }
+    res.json({ fleet: sanitizeFleetResponse(updated, store) });
+  });
+
+  app.get('/api/admin/fleets/:id/bank-proof', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const fleet = store.fleets.find((f) => f.id === id);
+    if (!fleet) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    await sendPrivateDocument(
+      res,
+      FLEET_BANK_PROOFS_DIR,
+      fleet.bankProofDocument,
+      '此車隊尚未上傳銀行證明相片。',
+      asAttachment
+    );
+  });
+
+  app.put('/api/admin/fleets/:id/bank-proof', requireAdminAuth, fleetDocJsonParser, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.fleets.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    const body = req.body ?? {};
+    const decoded = validateAndDecodeProofFile(body.fileDataUrl, MAX_FLEET_BANK_PROOF_BYTES);
+    if (!decoded) {
+      res.status(400).json({ error: '銀行證明相片必須為有效的 JPG、PNG、WebP 或 PDF 檔案，上限 5 MB。' });
+      return;
+    }
+
+    const existing = store.fleets[idx];
+    const storedFileName = await savePrivateDocumentFile(
+      FLEET_BANK_PROOFS_DIR,
+      decoded.buffer,
+      decoded.ext
+    );
+    const now = new Date().toISOString();
+    const obsoleteFile = existing.bankProofDocument?.storedFileName;
+    const updated: FleetApplicationRecord = {
+      ...existing,
+      bankProofDocument: {
+        storedFileName,
+        originalName: sanitizeOriginalFileName(body.fileName, `${id}_bank_proof.${decoded.ext}`),
+        mimeType: decoded.mimeType,
+        sizeBytes: decoded.buffer.length,
+        uploadedAt: now,
+      },
+      updatedAt: now,
+    };
+
+    try {
+      store.fleets[idx] = updated;
+      await persistStoreAtomic(store);
+    } catch (err) {
+      store.fleets[idx] = existing;
+      await deletePrivatePhotoFile(FLEET_BANK_PROOFS_DIR, storedFileName);
+      throw err;
+    }
+    if (obsoleteFile) {
+      await deletePrivatePhotoFile(FLEET_BANK_PROOFS_DIR, obsoleteFile);
+    }
+    res.json({ fleet: sanitizeFleetResponse(updated, store) });
+  });
+
+  app.delete('/api/admin/fleets/:id/bank-proof', requireAdminAuth, async (req, res) => {
+    const id = sanitizeText(req.params.id, 64);
+    const store = await ensureStoreLoaded();
+    const idx = store.fleets.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: '找不到指定的車隊資料。' });
+      return;
+    }
+    const existing = store.fleets[idx];
+    const obsoleteFile = existing.bankProofDocument?.storedFileName;
+    const updated: FleetApplicationRecord = {
+      ...existing,
+      bankProofDocument: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    store.fleets[idx] = updated;
+    await persistStoreAtomic(store);
+    if (obsoleteFile) {
+      await deletePrivatePhotoFile(FLEET_BANK_PROOFS_DIR, obsoleteFile);
+    }
     res.json({ fleet: sanitizeFleetResponse(updated, store) });
   });
 
@@ -2298,8 +2624,8 @@ async function startServer() {
   app.delete('/api/admin/fleets/:id', requireAdminAuth, async (req, res) => {
     const id = sanitizeText(req.params.id, 64);
     const store = await ensureStoreLoaded();
-    const exists = store.fleets.some((f) => f.id === id);
-    if (!exists) {
+    const targetFleet = store.fleets.find((f) => f.id === id);
+    if (!targetFleet) {
       res.status(404).json({ error: '找不到指定的車隊資料。' });
       return;
     }
@@ -2314,6 +2640,12 @@ async function startServer() {
     );
     await persistStoreAtomic(store);
 
+    if (targetFleet.brDocument) {
+      await deletePrivatePhotoFile(FLEET_BR_DIR, targetFleet.brDocument.storedFileName);
+    }
+    if (targetFleet.bankProofDocument) {
+      await deletePrivatePhotoFile(FLEET_BANK_PROOFS_DIR, targetFleet.bankProofDocument.storedFileName);
+    }
     for (const stmt of doomedStatements) {
       for (const f of stmt.fileHistory ?? [stmt.currentFile]) {
         await deletePrivatePhotoFile(STATEMENTS_DIR, f.storedFileName);
@@ -3187,6 +3519,36 @@ async function startServer() {
       fleet: sanitizeFleetResponse(fleet, store),
       statements,
     });
+  });
+
+  app.get('/api/fleet/br', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const fleet = store.fleets.find((f) => f.id === auth.fleetId);
+    if (!fleet) {
+      res.status(404).json({ error: '找不到您的車隊資料。' });
+      return;
+    }
+    await sendPrivateDocument(res, FLEET_BR_DIR, fleet.brDocument, '尚未上傳 BR（商業登記證）。', asAttachment);
+  });
+
+  app.get('/api/fleet/bank-proof', requireFleetAuth, async (req, res) => {
+    const auth = res.locals.fleetAuth as { fleetId: string };
+    const asAttachment = req.query.download === '1';
+    const store = await ensureStoreLoaded();
+    const fleet = store.fleets.find((f) => f.id === auth.fleetId);
+    if (!fleet) {
+      res.status(404).json({ error: '找不到您的車隊資料。' });
+      return;
+    }
+    await sendPrivateDocument(
+      res,
+      FLEET_BANK_PROOFS_DIR,
+      fleet.bankProofDocument,
+      '尚未上傳銀行證明相片。',
+      asAttachment
+    );
   });
 
   app.get('/api/fleet/statements', requireFleetAuth, async (_req, res) => {

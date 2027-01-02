@@ -232,12 +232,25 @@ export interface FleetAccountSummary {
   lastLoginAt?: string;
 }
 
+export type FleetPaymentMethod = 'cheque' | 'bank_transfer';
+
+export const FLEET_PAYMENT_METHOD_LABELS: Record<FleetPaymentMethod, string> = {
+  cheque: '支票',
+  bank_transfer: '銀行過帳',
+};
+
 export interface FleetApplication {
   id: string;
   companyName: string;
   shortName: string;
   contactName: string;
   phone: string;
+  paymentMethod?: FleetPaymentMethod;
+  bankName?: string;
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  brDocument?: StatementFileMeta | null;
+  bankProofDocument?: StatementFileMeta | null;
   status: FleetStatus;
   specialistNote: string;
   createdAt: string;
@@ -250,6 +263,14 @@ export interface SubmitFleetPayload {
   shortName: string;
   contactName: string;
   phone: string;
+  paymentMethod: FleetPaymentMethod;
+  bankName?: string;
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  brFileName?: string;
+  brFileDataUrl?: string;
+  bankProofFileName?: string;
+  bankProofFileDataUrl?: string;
 }
 
 export type PortalRole = 'driver' | 'fleet';

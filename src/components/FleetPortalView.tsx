@@ -14,6 +14,7 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useSta
 import { formatBytes, formatDateTime } from '../lib/storage';
 import {
   COMPANY_NAME,
+  FLEET_PAYMENT_METHOD_LABELS,
   FLEET_STATEMENT_STATUS_ORDER,
   FLEET_STATUS_LABELS,
   FleetAccountSummary,
@@ -474,7 +475,130 @@ export default function FleetPortalView({
                 {formatDateTime(fleet.updatedAt)}
               </dd>
             </div>
+            <div>
+              <dt className="text-xs text-slate-500">支付方式</dt>
+              <dd className="mt-1 font-semibold text-[#0F2D59]">
+                {fleet.paymentMethod ? FLEET_PAYMENT_METHOD_LABELS[fleet.paymentMethod] : '未指定'}
+              </dd>
+            </div>
+            {fleet.paymentMethod === 'bank_transfer' && (
+              <>
+                <div>
+                  <dt className="text-xs text-slate-500">銀行名稱</dt>
+                  <dd className="mt-1 font-medium text-slate-900">{fleet.bankName || '未填寫'}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">戶口名稱</dt>
+                  <dd className="mt-1 font-medium text-slate-900">
+                    {fleet.bankAccountName || '未填寫'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">戶口號碼</dt>
+                  <dd className="mt-1 font-mono font-medium text-slate-900 tabular-nums">
+                    {fleet.bankAccountNumber || '未填寫'}
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
+
+          {/* Read-only BR & Bank Proof Documents */}
+          <div className="space-y-3 border-t border-slate-100 pt-4">
+            <p className="text-xs font-bold text-[#0F2D59]">已登記附件（唯讀）</p>
+
+            <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-800">商業登記證（BR）</p>
+                <p className="mt-0.5 truncate text-xs text-slate-600">
+                  {fleet.brDocument
+                    ? `${fleet.brDocument.originalName}（${formatBytes(fleet.brDocument.sizeBytes)}）`
+                    : '尚未上傳'}
+                </p>
+              </div>
+              {fleet.brDocument && (
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openOrDownloadDoc(
+                        '/api/fleet/br',
+                        fleet.brDocument!.originalName,
+                        `${fleet.shortName} · 商業登記證（BR）`,
+                        'preview'
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    預覽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openOrDownloadDoc(
+                        '/api/fleet/br?download=1',
+                        fleet.brDocument!.originalName,
+                        `${fleet.shortName} · 商業登記證（BR）`,
+                        'download'
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0057C2] px-3 text-xs font-semibold text-white hover:bg-[#00449E] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    下載
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {(fleet.paymentMethod === 'bank_transfer' || fleet.bankProofDocument) && (
+              <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-800">銀行證明相片</p>
+                  <p className="mt-0.5 truncate text-xs text-slate-600">
+                    {fleet.bankProofDocument
+                      ? `${fleet.bankProofDocument.originalName}（${formatBytes(fleet.bankProofDocument.sizeBytes)}）`
+                      : '尚未上傳'}
+                  </p>
+                </div>
+                {fleet.bankProofDocument && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openOrDownloadDoc(
+                          '/api/fleet/bank-proof',
+                          fleet.bankProofDocument!.originalName,
+                          `${fleet.shortName} · 銀行證明相片`,
+                          'preview'
+                        )
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      預覽
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openOrDownloadDoc(
+                          '/api/fleet/bank-proof?download=1',
+                          fleet.bankProofDocument!.originalName,
+                          `${fleet.shortName} · 銀行證明相片`,
+                          'download'
+                        )
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0057C2] px-3 text-xs font-semibold text-white hover:bg-[#00449E] cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      下載
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {fleet.specialistNote && (
             <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs">
@@ -484,7 +608,7 @@ export default function FleetPortalView({
           )}
 
           <p className="text-xs text-slate-500">
-            此頁面僅供檢視；如需更新公司資料或聯絡人，請直接聯絡我司專員協助修改。
+            此頁面僅供檢視；如需更新公司資料、支付帳戶或補傳 BR，請直接聯絡我司專員協助修改。
           </p>
         </div>
       )}

@@ -1,19 +1,30 @@
 import {
   Building2,
   ClipboardCopy,
+  Download,
+  Eye,
+  FileText,
   KeyRound,
   RefreshCw,
   Save,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { buildFleetPortalLoginMessage, copyToClipboard, formatDateTime } from '../lib/storage';
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildFleetPortalLoginMessage,
+  copyToClipboard,
+  formatBytes,
+  formatDateTime,
+} from '../lib/storage';
+import {
+  FLEET_PAYMENT_METHOD_LABELS,
   FLEET_STATUS_LABELS,
   FLEET_STATUS_ORDER,
   FleetAccountSummary,
   FleetApplication,
+  FleetPaymentMethod,
   FleetStatus,
 } from '../types/onboarding';
 
@@ -45,6 +56,20 @@ function getStatusColor(status: FleetStatus): string {
   return 'text-[#0057C2]';
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('讀取檔案失敗。'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const MAX_BR_BYTES = 10 * 1024 * 1024;
+const MAX_BANK_PROOF_BYTES = 5 * 1024 * 1024;
+const DOC_MIME_SET = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const DOC_EXT_REGEX = /\.(pdf|jpe?g|png|webp)$/i;
+
 export default function AdminFleetsTab({
   adminToken,
   fleets,
@@ -63,9 +88,38 @@ export default function AdminFleetsTab({
   const [draftShortName, setDraftShortName] = useState('');
   const [draftContactName, setDraftContactName] = useState('');
   const [draftPhone, setDraftPhone] = useState('');
+  const [draftPaymentMethod, setDraftPaymentMethod] = useState<'' | FleetPaymentMethod>('');
+  const [draftBankName, setDraftBankName] = useState('');
+  const [draftBankAccountName, setDraftBankAccountName] = useState('');
+  const [draftBankAccountNumber, setDraftBankAccountNumber] = useState('');
   const [draftStatus, setDraftStatus] = useState<FleetStatus>('pending_review');
   const [draftNote, setDraftNote] = useState('');
   const [savingFleet, setSavingFleet] = useState(false);
+
+  // Attachment management
+  const [uploadingDocKind, setUploadingDocKind] = useState<'br' | 'bank-proof' | null>(null);
+  const [confirmRemoveDoc, setConfirmRemoveDoc] = useState<'br' | 'bank-proof' | null>(null);
+  const brInputRef = useRef<HTMLInputElement | null>(null);
+  const bankProofInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    url: string;
+    mimeType: string;
+    fileName: string;
+  } | null>(null);
+
+  const clearPreviewDoc = () => {
+    setPreviewDoc((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewDoc) URL.revokeObjectURL(previewDoc.url);
+    };
+  }, [previewDoc]);
 
   // Fleet login account draft
   const [loginName, setLoginName] = useState('');
@@ -114,6 +168,10 @@ export default function AdminFleetsTab({
       setDraftShortName(selected.shortName);
       setDraftContactName(selected.contactName);
       setDraftPhone(selected.phone);
+      setDraftPaymentMethod(selected.paymentMethod ?? '');
+      setDraftBankName(selected.bankName ?? '');
+      setDraftBankAccountName(selected.bankAccountName ?? '');
+      setDraftBankAccountNumber(selected.bankAccountNumber ?? '');
       setDraftStatus(selected.status);
       setDraftNote(selected.specialistNote);
       setLoginName(selected.fleetAccount?.loginName ?? '');
@@ -121,6 +179,7 @@ export default function AdminFleetsTab({
       setEnabled(selected.fleetAccount?.enabled ?? true);
       setLastIssued(null);
       setConfirmDeleteId(null);
+      setConfirmRemoveDoc(null);
     }
   }, [selected?.id, selected?.updatedAt, selected?.fleetAccount?.loginName, selected?.fleetAccount?.enabled]);
 
@@ -155,6 +214,12 @@ export default function AdminFleetsTab({
       onNotify('公司名稱、簡稱、聯絡人與電話皆不可為空。', 'info');
       return;
     }
+    if (draftPaymentMethod === 'bank_transfer') {
+      if (!draftBankName.trim() || !draftBankAccountName.trim() || !draftBankAccountNumber.trim()) {
+        onNotify('選擇銀行過帳時，請完整填寫銀行名稱、戶口名稱與戶口號碼。', 'info');
+        return;
+      }
+    }
     setSavingFleet(true);
     try {
       const res = await fetch(`/api/admin/fleets/${encodeURIComponent(selected.id)}`, {
@@ -168,6 +233,10 @@ export default function AdminFleetsTab({
           shortName: draftShortName.trim(),
           contactName: draftContactName.trim(),
           phone: draftPhone.trim(),
+          paymentMethod: draftPaymentMethod,
+          bankName: draftBankName.trim(),
+          bankAccountName: draftBankAccountName.trim(),
+          bankAccountNumber: draftBankAccountNumber.trim(),
           status: draftStatus,
           specialistNote: draftNote.trim(),
         }),
@@ -188,6 +257,119 @@ export default function AdminFleetsTab({
       onNotify('無法連線至伺服器。', 'error');
     } finally {
       setSavingFleet(false);
+    }
+  };
+
+  const openOrDownloadFleetDoc = async (
+    kind: 'br' | 'bank-proof',
+    fileName: string,
+    title: string,
+    mode: 'preview' | 'download'
+  ) => {
+    if (!selected) return;
+    const qs = mode === 'download' ? '?download=1' : '';
+    try {
+      const res = await fetch(`/api/admin/fleets/${encodeURIComponent(selected.id)}/${kind}${qs}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        const err = await readSafeJson(res);
+        onNotify(err.error || '讀取檔案失敗。', 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (mode === 'download') {
+        const a = document.createElement('a');
+        a.href = url;
+        a.setAttribute('download', fileName);
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      } else {
+        setPreviewDoc((prev) => {
+          if (prev) URL.revokeObjectURL(prev.url);
+          return { title, url, mimeType: blob.type || 'application/octet-stream', fileName };
+        });
+      }
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    }
+  };
+
+  const handleUploadFleetDoc = async (kind: 'br' | 'bank-proof', e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selected) return;
+    const label = kind === 'br' ? 'BR（商業登記證）' : '銀行證明相片';
+    const maxBytes = kind === 'br' ? MAX_BR_BYTES : MAX_BANK_PROOF_BYTES;
+    if (!DOC_MIME_SET.has(file.type) && !DOC_EXT_REGEX.test(file.name)) {
+      onNotify(`${label}僅支援 PDF、JPG、PNG 或 WebP 格式。`, 'error');
+      return;
+    }
+    if (file.size > maxBytes) {
+      onNotify(`${label}檔案大小不可超過 ${Math.round(maxBytes / (1024 * 1024))} MB。`, 'error');
+      return;
+    }
+
+    setUploadingDocKind(kind);
+    try {
+      const fileDataUrl = await readFileAsDataUrl(file);
+      const res = await fetch(`/api/admin/fleets/${encodeURIComponent(selected.id)}/${kind}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ fileName: file.name, fileDataUrl }),
+      });
+      if (res.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      const parsed = await readSafeJson<{ fleet?: FleetApplication }>(res);
+      if (!parsed.ok || !parsed.data?.fleet) {
+        onNotify(parsed.error || `上傳${label}失敗。`, 'error');
+        return;
+      }
+      const updated = parsed.data.fleet;
+      onFleetsChange(fleets.map((f) => (f.id === updated.id ? updated : f)));
+      onNotify(`已更新${label}。`, 'success');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
+    } finally {
+      setUploadingDocKind(null);
+    }
+  };
+
+  const handleRemoveFleetDoc = async (kind: 'br' | 'bank-proof') => {
+    if (!selected) return;
+    const label = kind === 'br' ? 'BR（商業登記證）' : '銀行證明相片';
+    try {
+      const res = await fetch(`/api/admin/fleets/${encodeURIComponent(selected.id)}/${kind}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      const parsed = await readSafeJson<{ fleet?: FleetApplication }>(res);
+      if (!parsed.ok || !parsed.data?.fleet) {
+        onNotify(parsed.error || `移除${label}失敗。`, 'error');
+        return;
+      }
+      const updated = parsed.data.fleet;
+      onFleetsChange(fleets.map((f) => (f.id === updated.id ? updated : f)));
+      setConfirmRemoveDoc(null);
+      onNotify(`已移除${label}。`, 'info');
+    } catch {
+      onNotify('無法連線至伺服器。', 'error');
     }
   };
 
@@ -380,6 +562,13 @@ export default function AdminFleetsTab({
                       <td className="px-4 py-3">
                         <p className="font-mono text-xs text-slate-500 tabular-nums">{fleet.id}</p>
                         <p className="font-semibold text-[#0F2D59]">{fleet.companyName}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {fleet.paymentMethod
+                            ? FLEET_PAYMENT_METHOD_LABELS[fleet.paymentMethod]
+                            : '支付未指定'}
+                          {' · '}
+                          {fleet.brDocument ? '已附 BR' : '未附 BR'}
+                        </p>
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900">{fleet.shortName}</td>
                       <td className="px-4 py-3">
@@ -475,6 +664,56 @@ export default function AdminFleetsTab({
                   </div>
                 </div>
                 <div>
+                  <label className="block font-semibold text-slate-700">支付方式</label>
+                  <select
+                    value={draftPaymentMethod}
+                    onChange={(e) => setDraftPaymentMethod(e.target.value as '' | FleetPaymentMethod)}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-[#0057C2]"
+                  >
+                    <option value="">未指定</option>
+                    <option value="bank_transfer">銀行過帳</option>
+                    <option value="cheque">支票</option>
+                  </select>
+                </div>
+
+                {draftPaymentMethod === 'bank_transfer' && (
+                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">銀行名稱</label>
+                        <input
+                          type="text"
+                          value={draftBankName}
+                          onChange={(e) => setDraftBankName(e.target.value)}
+                          placeholder="例如：HSBC"
+                          className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-[#0057C2]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">戶口名稱</label>
+                        <input
+                          type="text"
+                          value={draftBankAccountName}
+                          onChange={(e) => setDraftBankAccountName(e.target.value)}
+                          placeholder="收款戶口名稱"
+                          className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-[#0057C2]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">戶口號碼</label>
+                      <input
+                        type="text"
+                        value={draftBankAccountNumber}
+                        onChange={(e) => setDraftBankAccountNumber(e.target.value)}
+                        placeholder="004-123-456789-838"
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs text-slate-900 focus:border-[#0057C2] tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
                   <label className="block font-semibold text-slate-700">專員備註（車隊登入後可見）</label>
                   <textarea
                     rows={2}
@@ -493,6 +732,227 @@ export default function AdminFleetsTab({
                   <Save className="h-3.5 w-3.5" />
                   {savingFleet ? '儲存中…' : '儲存審批與車隊資料'}
                 </button>
+              </div>
+
+              {/* BR & Bank Proof Attachments */}
+              <div className="space-y-3 border-t border-slate-100 pt-3 text-xs">
+                <p className="font-bold text-[#0F2D59]">入駐附件管理</p>
+
+                {/* BR Document */}
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800">商業登記證（BR）</span>
+                    <span className="text-[11px] text-slate-500">上限 10 MB</span>
+                  </div>
+                  {selected.brDocument ? (
+                    <>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#0057C2]" />
+                        <span className="truncate font-medium text-slate-900">
+                          {selected.brDocument.originalName}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
+                          {formatBytes(selected.brDocument.sizeBytes)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openOrDownloadFleetDoc(
+                              'br',
+                              selected.brDocument!.originalName,
+                              `${selected.shortName} · 商業登記證（BR）`,
+                              'preview'
+                            )
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          預覽
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openOrDownloadFleetDoc(
+                              'br',
+                              selected.brDocument!.originalName,
+                              `${selected.shortName} · 商業登記證（BR）`,
+                              'download'
+                            )
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          下載
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingDocKind === 'br'}
+                          onClick={() => brInputRef.current?.click()}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0057C2] bg-white px-2.5 text-[11px] font-semibold text-[#0057C2] hover:bg-[#EFF6FF] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          {uploadingDocKind === 'br' ? '上傳中…' : '替換'}
+                        </button>
+                        {confirmRemoveDoc === 'br' ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveFleetDoc('br')}
+                              className="font-semibold text-[#C2410C] hover:underline cursor-pointer"
+                            >
+                              確定移除
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveDoc(null)}
+                              className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveDoc('br')}
+                            className="ml-auto text-[11px] font-medium text-slate-400 hover:text-[#C2410C] cursor-pointer"
+                          >
+                            移除
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">尚未上傳 BR 檔案</span>
+                      <button
+                        type="button"
+                        disabled={uploadingDocKind === 'br'}
+                        onClick={() => brInputRef.current?.click()}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0057C2] bg-white px-2.5 text-[11px] font-semibold text-[#0057C2] hover:bg-[#EFF6FF] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {uploadingDocKind === 'br' ? '上傳中…' : '補傳 BR'}
+                      </button>
+                    </div>
+                  )}
+                  <input
+                    ref={brInputRef}
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+                    onChange={(e) => void handleUploadFleetDoc('br', e)}
+                    className="sr-only"
+                  />
+                </div>
+
+                {/* Bank Proof Document */}
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800">銀行證明相片</span>
+                    <span className="text-[11px] text-slate-500">上限 5 MB</span>
+                  </div>
+                  {selected.bankProofDocument ? (
+                    <>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#0057C2]" />
+                        <span className="truncate font-medium text-slate-900">
+                          {selected.bankProofDocument.originalName}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
+                          {formatBytes(selected.bankProofDocument.sizeBytes)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openOrDownloadFleetDoc(
+                              'bank-proof',
+                              selected.bankProofDocument!.originalName,
+                              `${selected.shortName} · 銀行證明相片`,
+                              'preview'
+                            )
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          預覽
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openOrDownloadFleetDoc(
+                              'bank-proof',
+                              selected.bankProofDocument!.originalName,
+                              `${selected.shortName} · 銀行證明相片`,
+                              'download'
+                            )
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          下載
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingDocKind === 'bank-proof'}
+                          onClick={() => bankProofInputRef.current?.click()}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0057C2] bg-white px-2.5 text-[11px] font-semibold text-[#0057C2] hover:bg-[#EFF6FF] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          {uploadingDocKind === 'bank-proof' ? '上傳中…' : '替換'}
+                        </button>
+                        {confirmRemoveDoc === 'bank-proof' ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveFleetDoc('bank-proof')}
+                              className="font-semibold text-[#C2410C] hover:underline cursor-pointer"
+                            >
+                              確定移除
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveDoc(null)}
+                              className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveDoc('bank-proof')}
+                            className="ml-auto text-[11px] font-medium text-slate-400 hover:text-[#C2410C] cursor-pointer"
+                          >
+                            移除
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">尚未上傳銀行證明</span>
+                      <button
+                        type="button"
+                        disabled={uploadingDocKind === 'bank-proof'}
+                        onClick={() => bankProofInputRef.current?.click()}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0057C2] bg-white px-2.5 text-[11px] font-semibold text-[#0057C2] hover:bg-[#EFF6FF] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {uploadingDocKind === 'bank-proof' ? '上傳中…' : '補傳證明'}
+                      </button>
+                    </div>
+                  )}
+                  <input
+                    ref={bankProofInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
+                    onChange={(e) => void handleUploadFleetDoc('bank-proof', e)}
+                    className="sr-only"
+                  />
+                </div>
               </div>
 
               {/* Fleet Login Account Card */}
@@ -621,6 +1081,58 @@ export default function AdminFleetsTab({
               </div>
             </aside>
           )}
+        </div>
+      )}
+
+      {/* Document Preview Modal */}
+      {previewDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewDoc.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          onClick={clearPreviewDoc}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+              <p className="truncate text-sm font-bold text-[#0F2D59]">{previewDoc.title}</p>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewDoc.url}
+                  download={previewDoc.fileName}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0057C2] px-3 text-xs font-semibold text-white hover:bg-[#00449E]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  下載
+                </a>
+                <button
+                  type="button"
+                  onClick={clearPreviewDoc}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  關閉
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#F8FAFC] p-3">
+              {previewDoc.mimeType.startsWith('image/') ? (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.title}
+                  className="mx-auto max-h-[76vh] w-auto rounded-lg border border-slate-200 bg-white object-contain"
+                />
+              ) : (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.title}
+                  className="h-[76vh] w-full rounded-lg border border-slate-200 bg-white"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
